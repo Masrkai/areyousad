@@ -1,0 +1,220 @@
+@startuml
+!theme plain
+skinparam classAttributeIconSize 0
+skinparam classFontSize 12
+skinparam packageStyle rectangle
+
+title Class Diagram: Down Detector Core Architecture
+
+package "Core Engine" {
+    class Scheduler {
+        - targets: map[string]*Target
+        - anchor: *Anchor
+        - stateMachine: *StateMachine
+        - alertManager: *AlertManager
+        - storage: *Storage
+        - ticker: *time.Ticker
+        + Start()
+        + Stop()
+        - runLoop()
+        - scheduleChecks()
+    }
+
+    class Prober {
+        - httpClient: *http.Client
+        - timeout: time.Duration
+        + Probe(target: *Target): ProbeResult
+        - probeHTTP(target: *Target): ProbeResult
+        - probeTCP(target: *Target): ProbeResult
+        - probeDNS(target: *Target): ProbeResult
+    }
+
+    class Anchor {
+        - targets: []string
+        - timeout: time.Duration
+        - enabled: bool
+        + Check(): bool
+        - probeAllConcurrent(): []bool
+        - fallbackDNSCheck(): bool
+    }
+
+    class StateMachine {
+        - states: map[string]*TargetState
+        - upToDownThreshold: int
+        - downToUpThreshold: int
+        + Update(target: string, success: bool): StateChange
+        - getState(target: string): *TargetState
+    }
+
+    class TargetState {
+        + CurrentState: State
+        + ConsecutiveFailures: int
+        + ConsecutiveSuccesses: int
+        + LastChecked: time.Time
+    }
+
+    enum State {
+        UP
+        DOWN
+        UNKNOWN
+    }
+}
+
+package "Data Models" {
+    class Target {
+        + Name: string
+        + Address: string
+        + Protocol: Protocol
+        + Port: int
+        + Interval: int
+        + Timeout: int
+        + Method: string
+        + Path: string
+        + ExpectedStatus: int
+        + BodyMatch: string
+        + Headers: map[string]string
+        + ForceHost: string
+    }
+
+    class ProbeResult {
+        + TargetName: string
+        + Success: bool
+        + Latency: time.Duration
+        + Error: string
+        + Timestamp: time.Time
+        + DNSResolved: bool
+    }
+
+    class StateChange {
+        + Target: string
+        + From: State
+        + To: State
+        + Timestamp: time.Time
+        + Reason: string
+    }
+
+    enum Protocol {
+        HTTP
+        HTTPS
+        TCP
+    }
+}
+
+package "Persistence" {
+    class Storage {
+        - db: *sql.DB
+        - buffer: []ProbeResult
+        + InsertResult(result: ProbeResult)
+        + BatchFlush()
+        + GetHistory(target: string): []ProbeResult
+        + Close()
+    }
+
+    class ConfigLoader {
+        + Load(path: string): *Config
+        - validate(config: *Config): error
+        - applyDefaults(config: *Config)
+    }
+
+    class Config {
+        + Global: GlobalSettings
+        + Anchor: AnchorConfig
+        + Targets: []Target
+        + Alerts: []AlertConfig
+    }
+}
+
+package "Notifications" {
+    class AlertManager {
+        - alerts: []Alert
+        - cooldowns: map[string]time.Time
+        + Dispatch(change: StateChange)
+        - isOnCooldown(target: string): bool
+        - resetCooldown(target: string)
+    }
+
+    interface Alert {
+        + Send(message: AlertMessage): error
+    }
+
+    class WebhookAlert {
+        + URL: string
+        + Cooldown: int
+        + Send(message: AlertMessage)
+    }
+
+    class TelegramAlert {
+        + BotToken: string
+        + ChatID: string
+        + Cooldown: int
+        + Send(message: AlertMessage)
+    }
+
+    class EmailAlert {
+        + SMTPHost: string
+        + SMTPPort: int
+        + Username: string
+        + Password: string
+        + To: string
+        + Cooldown: int
+        + Send(message: AlertMessage)
+    }
+
+    class DesktopNotifier {
+        + Notify(title: string, message: string, urgency: string)
+    }
+
+    class AlertMessage {
+        + Target: string
+        + State: State
+        + Timestamp: time.Time
+        + Details: string
+    }
+}
+
+Scheduler --> Prober : uses
+Scheduler --> Anchor : checks before probe
+Scheduler --> StateMachine : updates
+Scheduler --> Storage : persists
+Scheduler --> AlertManager : notifies
+
+StateMachine --> TargetState : manages
+StateMachine --> State : tracks
+
+Prober --> Target : probes
+Prober --> ProbeResult : returns
+
+AlertManager --> Alert : dispatches to
+AlertManager --> AlertMessage : creates
+
+WebhookAlert ..|> Alert
+TelegramAlert ..|> Alert
+EmailAlert ..|> Alert
+
+ConfigLoader --> Config : loads
+Config --> Target : contains
+Config --> AnchorConfig : contains
+
+Storage --> ProbeResult : stores
+
+Target --> Protocol : uses
+StateChange --> State : transitions
+ProbeResult --> Target : references
+
+note right of Scheduler
+  Master loop spawning goroutines
+  for concurrent target checking
+end note
+
+note right of Anchor
+  Concurrent "any-success" model
+  with fallback DNS check
+end note
+
+note bottom of StateMachine
+  Hysteresis logic:
+  UP->DOWN: 3 failures
+  DOWN->UP: 2 successes
+end note
+
+@enduml

@@ -1,0 +1,119 @@
+@startuml
+!theme plain
+skinparam sequenceArrowThickness 2
+skinparam participantPadding 20
+
+title Sequence Diagram: Target Check & Alert Flow
+
+actor User
+participant "Scheduler" as Scheduler
+participant "Anchor" as Anchor
+participant "Prober" as Prober
+participant "StateMachine" as SM
+participant "AlertManager" as AM
+participant "Storage" as DB
+participant "Notification\nDaemon" as Notify
+
+== Initialization ==
+User -> Scheduler : Start(config)
+activate Scheduler
+Scheduler -> Scheduler : Parse config.toml
+Scheduler -> Scheduler : Load targets into map
+Scheduler -> Anchor : Start anchor checks
+activate Anchor
+Scheduler -> DB : Initialize Turso connection
+activate DB
+return Connection ready
+return Anchor probing started
+return Scheduler running
+
+== Periodic Check Cycle ==
+loop Every interval seconds
+    Scheduler -> Anchor : Check local network
+    activate Anchor
+    Anchor -> Anchor : Probe 1.1.1.1:53 (concurrent)
+    Anchor -> Anchor : Probe 8.8.8.8:53 (concurrent)
+    Anchor -> Anchor : Probe 9.9.9.9:53 (concurrent)
+    Anchor -> Anchor : Wait for results
+
+    alt At least one anchor succeeds
+        Anchor --> Scheduler : Network UP
+    else All anchors fail
+        Anchor -> Anchor : Fallback DNS check
+        alt DNS resolution succeeds
+            Anchor --> Scheduler : Network UP
+        else DNS fails
+            Anchor --> Scheduler : Network DOWN
+            Scheduler -> Scheduler : Log "Local network unreachable"
+            Scheduler -> Scheduler : Skip target checks
+        end
+    end
+    deactivate Anchor
+
+    alt Network is UP
+        par Concurrent target probing
+            Scheduler -> Prober : Probe(target_1)
+            activate Prober
+            Prober -> Prober : Detect IP vs Domain
+            alt Domain
+                Prober -> Prober : DNS Lookup
+                alt DNS Fails
+                    Prober --> Scheduler : DOWN (DNS Error)
+                end
+            end
+            Prober -> Prober : TCP/HTTP Request
+            Prober --> Scheduler : ProbeResult
+            deactivate Prober
+
+            Scheduler -> SM : Update(target_1, result)
+            activate SM
+            SM -> SM : Check consecutive failures/successes
+            alt State transition detected
+                SM --> Scheduler : StateChange(UP->DOWN)
+                Scheduler -> AM : Dispatch(StateChange)
+                activate AM
+                AM -> AM : Check cooldown
+                alt Not on cooldown
+                    AM -> AM : Build AlertMessage
+                    AM -> Notify : notify-send -u critical
+                    activate Notify
+                    Notify --> AM : Notification sent
+                    deactivate Notify
+                    AM -> AM : Set cooldown timer
+                else On cooldown
+                    AM -> AM : Skip (throttled)
+                end
+                deactivate AM
+            else No transition
+                SM --> Scheduler : No change
+            end
+            deactivate SM
+
+            Scheduler -> DB : Queue result for batch
+            activate DB
+            DB -> DB : Add to ring buffer
+            alt Buffer full or timer expired
+                DB -> DB : Execute batch INSERT
+            end
+            deactivate DB
+        end
+    end
+end
+
+== Graceful Shutdown ==
+User -> Scheduler : Stop/SIGTERM
+activate Scheduler
+Scheduler -> Scheduler : Cancel context
+Scheduler -> DB : Flush remaining buffer
+activate DB
+DB -> DB : Final INSERT to Turso
+DB --> Scheduler : Flushed
+
+deactivate DB
+Scheduler -> Anchor : Stop
+destroy Anchor
+Scheduler -> Scheduler : Exit
+
+deactivate Scheduler
+
+@enduml

@@ -1,0 +1,93 @@
+@startuml
+!theme plain
+
+title Package Diagram: Module Organization
+
+package "cmd/down-detector" as CMD {
+    [main.go]
+}
+
+package "internal/scheduler" as SchedulerPkg {
+    [scheduler.go]
+    [runner.go]
+}
+
+package "internal/prober" as ProberPkg {
+    [prober.go]
+    [http.go]
+    [tcp.go]
+    [dns.go]
+}
+
+package "internal/anchor" as AnchorPkg {
+    [anchor.go]
+    [checker.go]
+}
+
+package "internal/state" as StatePkg {
+    [machine.go]
+    [transitions.go]
+}
+
+package "internal/storage" as StoragePkg {
+    [turso.go]
+    [buffer.go]
+    [models.go]
+}
+
+package "internal/alerts" as AlertsPkg {
+    [manager.go]
+    [webhook.go]
+    [telegram.go]
+    [email.go]
+    [desktop.go]
+}
+
+package "internal/config" as ConfigPkg {
+    [loader.go]
+    [schema.go]
+    [defaults.go]
+}
+
+package "pkg/models" as ModelsPkg {
+    [target.go]
+    [result.go]
+    [state.go]
+}
+
+CMD --> SchedulerPkg : imports
+CMD --> ConfigPkg : imports
+
+SchedulerPkg --> ProberPkg : uses
+SchedulerPkg --> AnchorPkg : uses
+SchedulerPkg --> StatePkg : uses
+SchedulerPkg --> StoragePkg : uses
+SchedulerPkg --> AlertsPkg : notifies
+
+ProberPkg --> ModelsPkg : references
+AnchorPkg --> ModelsPkg : references
+StatePkg --> ModelsPkg : references
+StoragePkg --> ModelsPkg : references
+AlertsPkg --> ModelsPkg : references
+ConfigPkg --> ModelsPkg : references
+
+SchedulerPkg ..> ConfigPkg : reads config
+AlertsPkg ..> ConfigPkg : reads alert config
+StoragePkg ..> ConfigPkg : reads db path
+
+note right of CMD
+  Entry point
+  Single static binary
+end note
+
+note right of ModelsPkg
+  Shared domain models
+  Zero external deps
+end note
+
+note bottom of SchedulerPkg
+  Core orchestration layer
+  Manages goroutines and lifecycle
+end note
+
+@enduml

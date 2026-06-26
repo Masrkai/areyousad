@@ -1,0 +1,56 @@
+@startuml
+!theme plain
+
+title Communication Diagram: Alert Dispatch Flow
+
+object Scheduler as "1: Scheduler"
+object StateMachine as "2: StateMachine"
+object Prober as "3: Prober"
+object Anchor as "4: Anchor"
+object AlertManager as "5: AlertManager"
+object WebhookAlert as "6: WebhookAlert"
+object TelegramAlert as "7: TelegramAlert"
+object DesktopNotifier as "8: DesktopNotifier"
+object Storage as "9: Storage"
+object Config as "10: Config"
+
+Scheduler --> Config : load targets & intervals
+Scheduler --> Anchor : verify network (before each cycle)
+Anchor --> Anchor : concurrent probe all anchors
+Anchor --> Scheduler : network status (up/down)
+
+Scheduler --> Prober : probe target (concurrent)
+Prober --> Scheduler : return ProbeResult
+
+Scheduler --> StateMachine : update(target, result)
+StateMachine --> StateMachine : evaluate hysteresis
+StateMachine --> Scheduler : return StateChange (if any)
+
+Scheduler --> Storage : queue result
+
+Scheduler --> AlertManager : dispatch(StateChange)
+AlertManager --> AlertManager : check cooldown
+AlertManager --> WebhookAlert : send(message)
+AlertManager --> TelegramAlert : send(message)
+AlertManager --> DesktopNotifier : notify(title, msg, urgency)
+
+WebhookAlert --> AlertManager : success/failure
+TelegramAlert --> AlertManager : success/failure
+DesktopNotifier --> AlertManager : notification sent
+
+note right of Scheduler
+  1. Load config
+  2. Check anchor
+  3. Probe targets
+  4. Update state
+  5. Dispatch alerts
+  6. Persist results
+end note
+
+note right of AlertManager
+  Cooldown prevents
+  alert fatigue during
+  prolonged outages
+end note
+
+@enduml

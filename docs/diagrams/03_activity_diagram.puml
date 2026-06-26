@@ -1,0 +1,78 @@
+@startuml
+!theme plain
+skinparam activityBackgroundColor #FEFEFE
+skinparam activityBorderColor #333333
+
+title Activity Diagram: Single Target Check Lifecycle
+
+start
+
+:Parse target string;
+
+if (Is valid IP?) then (yes)
+  :Skip DNS resolution;
+  if (Protocol is HTTPS?) then (yes)
+    :Configure InsecureSkipVerify;
+  else (no)
+  endif
+else (no - Domain)
+  :Resolve via OS DNS;
+  if (DNS lookup fails?) then (yes)
+    :Mark DOWN (DNS Error);
+    :Update StateMachine;
+    stop
+  else (success)
+    :Use resolved IP;
+    :Standard TLS verification;
+  endif
+endif
+
+:Execute network request;
+
+if (Request succeeds?) then (yes)
+  if (HTTP response?) then (yes)
+    if (Status matches expected?) then (yes)
+      if (Body match required?) then (yes)
+        if (Body contains match?) then (yes)
+          :ProbeResult: SUCCESS;
+        else (no)
+          :ProbeResult: FAILURE (Content mismatch);
+        endif
+      else (no match needed)
+        :ProbeResult: SUCCESS;
+      endif
+    else (status mismatch)
+      :ProbeResult: FAILURE (Status mismatch);
+    endif
+  else (TCP)
+    :ProbeResult: SUCCESS;
+  endif
+else (request fails)
+  :ProbeResult: FAILURE (Connection/Timeout);
+endif
+
+:Update StateMachine with result;
+
+if (Current state is UP?) then (yes)
+  if (Consecutive failures >= 3?) then (yes)
+    :Transition to DOWN;
+    :Trigger alert dispatch;
+    :Send notification;
+  else (no)
+    :Remain UP;
+  endif
+else (state is DOWN)
+  if (Consecutive successes >= 2?) then (yes)
+    :Transition to UP;
+    :Trigger recovery alert;
+    :Send recovery notification;
+  else (no)
+    :Remain DOWN;
+  endif
+endif
+
+:Queue result for persistence;
+
+stop
+
+@enduml

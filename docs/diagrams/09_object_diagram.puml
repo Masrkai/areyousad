@@ -1,0 +1,89 @@
+@startuml
+!theme plain
+
+title Object Diagram: Runtime Snapshot (Target DOWN State)
+
+object scheduler as "scheduler: Scheduler" {
+  running = true
+  interval = 60s
+}
+
+object target1 as "google: Target" {
+  name = "Google Homepage"
+  address = "https://google.com"
+  protocol = HTTPS
+  port = 443
+  interval = 60
+}
+
+object target2 as "api: Target" {
+  name = "My Backend API"
+  address = "api.mysite.com"
+  protocol = HTTPS
+  port = 8443
+  interval = 30
+  expectedStatus = 200
+}
+
+object state1 as "googleState: TargetState" {
+  currentState = DOWN
+  consecutiveFailures = 3
+  consecutiveSuccesses = 0
+  lastChecked = "2026-06-26 12:00:05"
+}
+
+object state2 as "apiState: TargetState" {
+  currentState = UP
+  consecutiveFailures = 0
+  consecutiveSuccesses = 5
+  lastChecked = "2026-06-26 12:00:02"
+}
+
+object result1 as "lastResult: ProbeResult" {
+  targetName = "Google Homepage"
+  success = false
+  latency = 0ms
+  error = "Connection timeout"
+  timestamp = "2026-06-26 12:00:05"
+  dnsResolved = true
+}
+
+object alertManager as "alertManager: AlertManager" {
+  cooldowns = { "Google Homepage": "2026-06-26 12:05:00" }
+}
+
+object webhook as "discordAlert: WebhookAlert" {
+  url = "https://discord.com/api/webhooks/..."
+  cooldown = 300
+}
+
+object anchor as "anchor: Anchor" {
+  enabled = true
+  targets = ["1.1.1.1", "8.8.8.8", "9.9.9.9"]
+  timeout = 2
+}
+
+scheduler --> target1 : monitors
+scheduler --> target2 : monitors
+scheduler --> state1 : tracks
+scheduler --> state2 : tracks
+scheduler --> anchor : uses
+scheduler --> alertManager : notifies
+
+state1 --> result1 : caused by
+alertManager --> webhook : dispatches to
+
+note right of state1
+  Threshold reached:
+  3 consecutive failures
+  triggered DOWN state
+end note
+
+note right of anchor
+  All anchors succeeded,
+  confirming this is a
+  genuine target outage
+  (not local network issue)
+end note
+
+@enduml

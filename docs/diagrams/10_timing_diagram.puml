@@ -1,0 +1,71 @@
+@startuml
+!theme plain
+
+title Timing Diagram: State Transition with Hysteresis
+
+concise "Target Check" as Check
+concise "Probe Result" as Result
+concise "Anchor Status" as Anchor
+concise "Target State" as State
+concise "Alert Status" as Alert
+
+@0
+Check is "Check #1"
+Result is "SUCCESS"
+Anchor is "UP"
+State is "UP"
+Alert is "Idle"
+
+@30
+Check is "Check #2"
+Result is "FAILURE"
+
+@60
+Check is "Check #3"
+Result is "FAILURE"
+State is "UP\n(failures=2)"
+
+@90
+Check is "Check #4"
+Result is "FAILURE"
+State is "DOWN"
+Alert is "FIRED\n(critical)"
+
+@120
+Check is "Check #5"
+Result is "FAILURE"
+State is "DOWN"
+Alert is "Cooldown\n(300s)"
+
+@150
+Check is "Check #6"
+Result is "FAILURE"
+
+@180
+Check is "Check #7"
+Result is "SUCCESS"
+State is "DOWN\n(successes=1)"
+
+@210
+Check is "Check #8"
+Result is "SUCCESS"
+State is "UP"
+Alert is "FIRED\n(recovery)"
+
+@240
+Check is "Check #9"
+Result is "SUCCESS"
+State is "UP"
+Alert is "Idle"
+
+@Check
+@0 <-> @90 : 3 failures to go DOWN
+@180 <-> @210 : 2 successes to recover
+
+note top of Alert
+  Hysteresis prevents flapping:
+  - Harder to go DOWN (3 failures)
+  - Easier to recover (2 successes)
+end note
+
+@enduml

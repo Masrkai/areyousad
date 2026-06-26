@@ -1,0 +1,61 @@
+@startuml
+!theme plain
+skinparam stateBackgroundColor #FEFEFE
+
+title State Diagram: Target State Machine (Hysteresis)
+
+[*] --> UNKNOWN : Initialize
+
+UNKNOWN --> UP : First check succeeds
+UNKNOWN --> DOWN : First check fails
+
+state UP {
+  UP : entry / reset consecutive failures
+  UP : do / increment consecutive successes
+}
+
+state DOWN {
+  DOWN : entry / reset consecutive successes
+  DOWN : do / increment consecutive failures
+}
+
+UP --> CHECKING_DOWN : Check fails
+DOWN --> CHECKING_UP : Check succeeds
+
+state CHECKING_DOWN {
+  [*] --> COUNTING_FAILURES
+  COUNTING_FAILURES : do / consecutive_failures++
+
+  COUNTING_FAILURES --> COUNTING_FAILURES : Next check fails
+  COUNTING_FAILURES --> UP : Check succeeds (reset)
+  COUNTING_FAILURES --> DOWN : consecutive_failures >= 3
+}
+
+state CHECKING_UP {
+  [*] --> COUNTING_SUCCESSES
+  COUNTING_SUCCESSES : do / consecutive_successes++
+
+  COUNTING_SUCCESSES --> COUNTING_SUCCESSES : Next check succeeds
+  COUNTING_SUCCESSES --> DOWN : Check fails (reset)
+  COUNTING_SUCCESSES --> UP : consecutive_successes >= 2
+}
+
+DOWN --> UP : [Recovery] 2 consecutive successes
+UP --> DOWN : [Outage] 3 consecutive failures
+
+UP --> [*] : Shutdown
+DOWN --> [*] : Shutdown
+
+note right of UP
+  Hysteresis prevents flapping:
+  - Harder to go DOWN (3 failures)
+  - Easier to recover (2 successes)
+end note
+
+note right of CHECKING_DOWN
+  Intermediate state prevents
+  premature alerting during
+  transient issues
+end note
+
+@enduml

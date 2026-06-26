@@ -1,0 +1,55 @@
+@startuml
+!theme plain
+skinparam usecaseBackgroundColor #FEFEFE
+
+title Use Case Diagram: Down Detector System
+
+left to right direction
+
+actor "System Administrator" as Admin
+actor "End User" as User
+actor "External Service" as External
+
+rectangle "Down Detector" {
+    usecase "Configure Monitoring\nTargets" as UC1
+    usecase "Configure Alert\nChannels" as UC2
+    usecase "View System\nStatus" as UC3
+    usecase "Monitor Target\nHealth" as UC4
+    usecase "Detect Local Network\nOutages" as UC5
+    usecase "Send Alert\nNotifications" as UC6
+    usecase "Receive Desktop\nNotifications" as UC7
+    usecase "Persist Check\nHistory" as UC8
+    usecase "View Historical\nLogs" as UC9
+    usecase "Manage Alert\nCooldowns" as UC10
+    usecase "Auto-detect IP vs\nDomain Targets" as UC11
+
+    UC1 ..> UC11 : <<include>>
+    UC4 ..> UC5 : <<include>>
+    UC4 ..> UC6 : <<extend>> [state changes]
+    UC6 ..> UC10 : <<include>>
+    UC6 ..> UC7 : <<extend>> [desktop enabled]
+    UC4 ..> UC8 : <<include>>
+}
+
+Admin --> UC1
+Admin --> UC2
+Admin --> UC3
+Admin --> UC9
+
+User --> UC7
+
+External --> UC4 : HTTP/TCP/DNS
+
+note right of UC5
+  Anchor checks prevent
+  false positives during
+  local network issues
+end note
+
+note bottom of UC11
+  Auto-detection eliminates
+  need for explicit protocol
+  configuration in simple cases
+end note
+
+@enduml

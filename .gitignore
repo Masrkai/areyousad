@@ -1,0 +1,15 @@
+# Binaries
+areyousad
+*.exe
+
+# Runtime data
+*.db
+*.db-*
+/tmp/areyousad_status.json
+
+# Coverage
+*.out
+
+# Secrets
+.env
+!config.toml

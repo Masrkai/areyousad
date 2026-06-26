@@ -1,0 +1,79 @@
+@startuml
+!theme plain
+skinparam componentStyle rectangle
+skinparam linetype ortho
+
+title Component Diagram: System Deployment View
+
+package "Down Detector Application" {
+    [Scheduler\nComponent] as Scheduler
+    [Prober\nComponent] as Prober
+    [Anchor\nComponent] as Anchor
+    [State Machine\nComponent] as StateMachine
+    [Alert Manager\nComponent] as AlertManager
+    [Storage\nComponent] as Storage
+    [Config Loader\nComponent] as ConfigLoader
+    [Desktop Notifier\nComponent] as DesktopNotifier
+}
+
+package "External Systems" {
+    [Target Services] as Targets
+    [Cloudflare DNS\n1.1.1.1] as CF
+    [Google DNS\n8.8.8.8] as Google
+    [Quad9 DNS\n9.9.9.9] as Quad9
+    [Discord Webhook] as Discord
+    [Telegram API] as Telegram
+    [SMTP Server] as SMTP
+    [Notification Daemon\n(Mako/Dunst/SwayNC)] as NotifyDaemon
+}
+
+package "Data Stores" {
+    database "Turso DB\n(local file)" as Turso
+    file "config.toml" as ConfigFile
+    file "/tmp/areyousad_status.json" as StatusFile
+}
+
+ConfigFile --> ConfigLoader : reads
+ConfigLoader --> Scheduler : provides config
+ConfigLoader --> Anchor : provides anchor config
+ConfigLoader --> AlertManager : provides alert configs
+
+Scheduler --> Prober : triggers checks
+Scheduler --> Anchor : verifies connectivity
+Scheduler --> StateMachine : updates state
+Scheduler --> Storage : queues results
+
+Anchor --> CF : TCP:53 probe
+Anchor --> Google : TCP:53 probe
+Anchor --> Quad9 : TCP:53 probe
+
+Prober --> Targets : HTTP/TCP/DNS checks
+
+StateMachine --> AlertManager : state transitions
+
+AlertManager --> Discord : webhook POST
+AlertManager --> Telegram : bot API
+AlertManager --> SMTP : email send
+AlertManager --> DesktopNotifier : critical alerts
+
+DesktopNotifier --> NotifyDaemon : notify-send
+
+Storage --> Turso : batch INSERT
+Storage --> StatusFile : write JSON status
+
+note right of Scheduler
+  Single static binary
+  ~5-15MB RAM
+end note
+
+note right of Anchor
+  Concurrent any-success
+  model with fallback
+end note
+
+note bottom of Turso
+  Zero-config SQLite-compatible
+  single-file database
+end note
+
+@enduml

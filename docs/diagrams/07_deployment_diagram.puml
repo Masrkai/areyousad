@@ -1,0 +1,88 @@
+@startuml
+!theme plain
+skinparam nodeBackgroundColor #FEFEFE
+
+title Deployment Diagram: Single-Node Deployment
+
+node "Linux Server / Desktop" as Server {
+    node "Wayland Compositor" as Wayland {
+        artifact "Notification Daemon\n(Mako/Dunst/SwayNC)" as NotifyDaemon
+    }
+
+    node "Down Detector Process" as Process <<process>> {
+        artifact "down-detector binary\n(static Go binary, ~10MB)" as Binary
+
+        component "Scheduler" as Sched
+        component "Prober" as Probe
+        component "State Machine" as SM
+        component "Alert Manager" as AM
+        component "Storage Engine" as SE
+    }
+
+    node "Filesystem" as FS {
+        database "monitor.db\n(Turso/libSQL)" as DB
+        file "config.toml" as Config
+        file "/tmp/areyousad_status.json" as StatusJSON
+    }
+
+    node "Network Stack" as NetStack {
+        port "TCP/UDP" as TCP
+        port "DNS Resolver" as DNS
+    }
+}
+
+node "External Infrastructure" as External {
+    node "Cloudflare" as CF {
+        artifact "1.1.1.1" as CFIP
+    }
+    node "Google" as Google {
+        artifact "8.8.8.8" as GoogleIP
+    }
+    node "Quad9" as Quad9 {
+        artifact "9.9.9.9" as Quad9IP
+    }
+    node "Monitored Services" as Services {
+        artifact "Web APIs" as APIs
+        artifact "Databases" as DBs
+    }
+    node "Notification Services" as NotifServices {
+        artifact "Discord" as Discord
+        artifact "Telegram" as Telegram
+        artifact "SMTP" as SMTP
+    }
+}
+
+Sched --> Probe : triggers
+Sched --> SM : updates
+SM --> AM : state changes
+AM --> NotifyDaemon : notify-send
+AM --> Discord : webhook
+AM --> Telegram : bot API
+AM --> SMTP : email
+
+Probe --> TCP : HTTP/TCP
+Probe --> DNS : domain resolution
+TCP --> APIs : request
+TCP --> DBs : connect
+DNS --> Services : resolve
+
+Sched --> CFIP : anchor check
+Sched --> GoogleIP : anchor check
+Sched --> Quad9IP : anchor check
+
+SE --> DB : batch INSERT
+SE --> StatusJSON : write status
+
+Binary ..> Config : reads
+
+note right of Process
+  Single process, multiple goroutines
+  ~5-15MB RAM, ~0.1% CPU idle
+end note
+
+note bottom of FS
+  Zero external dependencies
+  Self-contained deployment
+end note
+
+@enduml

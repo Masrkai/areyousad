@@ -1,0 +1,95 @@
+@startuml
+!theme plain
+
+title Entity Relationship Diagram: Data Model
+
+entity "Target" as Target {
+  * id : INTEGER <<PK>>
+  --
+  * name : VARCHAR(255)
+  * address : VARCHAR(512)
+  protocol : VARCHAR(10)
+  port : INTEGER
+  interval : INTEGER
+  timeout : INTEGER
+  method : VARCHAR(10)
+  path : VARCHAR(255)
+  expected_status : INTEGER
+  body_match : VARCHAR(255)
+  force_host : VARCHAR(255)
+  created_at : TIMESTAMP
+}
+
+entity "ProbeResult" as Result {
+  * id : INTEGER <<PK>>
+  --
+  * target_id : INTEGER <<FK>>
+  * success : BOOLEAN
+  latency_ms : INTEGER
+  error_message : TEXT
+  status_code : INTEGER
+  dns_resolved : BOOLEAN
+  * timestamp : TIMESTAMP
+}
+
+entity "StateChange" as StateChange {
+  * id : INTEGER <<PK>>
+  --
+  * target_id : INTEGER <<FK>>
+  * from_state : VARCHAR(10)
+  * to_state : VARCHAR(10)
+  * reason : TEXT
+  * timestamp : TIMESTAMP
+}
+
+entity "AlertLog" as AlertLog {
+  * id : INTEGER <<PK>>
+  --
+  * target_id : INTEGER <<FK>>
+  * alert_type : VARCHAR(20)
+  * channel : VARCHAR(50)
+  * message : TEXT
+  * dispatched : BOOLEAN
+  error : TEXT
+  * timestamp : TIMESTAMP
+}
+
+entity "AnchorCheck" as Anchor {
+  * id : INTEGER <<PK>>
+  --
+  * anchor_ip : VARCHAR(15)
+  * success : BOOLEAN
+  latency_ms : INTEGER
+  * timestamp : TIMESTAMP
+}
+
+Target ||--o{ Result : "generates"
+Target ||--o{ StateChange : "transitions"
+Target ||--o{ AlertLog : "triggers"
+
+note right of Target
+  Core entity representing
+  a monitored endpoint
+end note
+
+note right of Result
+  Written in batches every
+  minute to minimize I/O
+end note
+
+note right of StateChange
+  Only logged when state
+  actually transitions
+end note
+
+note right of AlertLog
+  Tracks all notification
+  attempts for audit trail
+end note
+
+note right of Anchor
+  Periodic sanity checks
+  every 10 seconds
+end note
+
+@enduml
