@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="./shared/areyousad.svg" alt="areyousad Logo" width="128">
+</p>
+
 # areyousad
 
 A lightweight, single-node uptime monitor written in Go. Designed to run on

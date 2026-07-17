@@ -114,6 +114,11 @@ func (l *Loader) inferProtocol(addr string) models.Protocol {
 	return models.ProtocolHTTPS
 }
 
+// InferProtocol exposes protocol inference for testing and external use.
+func (l *Loader) InferProtocol(addr string) models.Protocol {
+	return l.inferProtocol(addr)
+}
+
 func (l *Loader) inferPort(proto models.Protocol) int {
 	switch proto {
 	case models.ProtocolHTTP:
@@ -124,4 +129,9 @@ func (l *Loader) inferPort(proto models.Protocol) int {
 		return 0
 	}
 	return 443
+}
+
+// InferPort exposes port inference for testing and external use.
+func (l *Loader) InferPort(proto models.Protocol) int {
+	return l.inferPort(proto)
 }

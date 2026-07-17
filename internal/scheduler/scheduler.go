@@ -123,6 +123,12 @@ func (s *Scheduler) targetLoop(ctx context.Context, target models.Target) {
 	}
 }
 
+// CheckTarget executes a single monitoring cycle for the given target.
+// Exported for testing and integration scenarios.
+func (s *Scheduler) CheckTarget(ctx context.Context, target models.Target) {
+	s.checkTarget(ctx, target)
+}
+
 func (s *Scheduler) checkTarget(ctx context.Context, target models.Target) {
 	if !s.anchor.Check(ctx) {
 		s.logger.Warn("local network unreachable, skipping target checks")

@@ -13,3 +13,5 @@ areyousad
 # Secrets
 .env
 !config.toml
+A*.md
+.*

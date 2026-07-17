@@ -1,0 +1,27 @@
+CREATE TABLE IF NOT EXISTS probe_results (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	target_name TEXT NOT NULL,
+	success BOOLEAN NOT NULL,
+	latency_ms INTEGER,
+	error_message TEXT,
+	status_code INTEGER,
+	dns_resolved BOOLEAN,
+	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS state_changes (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	target_name TEXT NOT NULL,
+	from_state TEXT NOT NULL,
+	to_state TEXT NOT NULL,
+	reason TEXT,
+	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS anchor_checks (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	anchor_ip TEXT NOT NULL,
+	success BOOLEAN NOT NULL,
+	latency_ms INTEGER,
+	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
+);

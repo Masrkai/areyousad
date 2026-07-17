@@ -81,36 +81,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 }
 
 func (s *SQLiteStore) initSchema() error {
-	schema := `
-CREATE TABLE IF NOT EXISTS probe_results (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	target_name TEXT NOT NULL,
-	success BOOLEAN NOT NULL,
-	latency_ms INTEGER,
-	error_message TEXT,
-	status_code INTEGER,
-	dns_resolved BOOLEAN,
-	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS state_changes (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	target_name TEXT NOT NULL,
-	from_state TEXT NOT NULL,
-	to_state TEXT NOT NULL,
-	reason TEXT,
-	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE TABLE IF NOT EXISTS anchor_checks (
-	id INTEGER PRIMARY KEY AUTOINCREMENT,
-	anchor_ip TEXT NOT NULL,
-	success BOOLEAN NOT NULL,
-	latency_ms INTEGER,
-	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
-);
-`
-	_, err := s.db.Exec(schema)
+	_, err := s.db.Exec(schemaSQL)
 	return err
 }
 
@@ -126,7 +97,7 @@ func (s *SQLiteStore) InsertResult(ctx context.Context, result models.ProbeResul
 // InsertStateChange writes a state transition directly to the database.
 func (s *SQLiteStore) InsertStateChange(ctx context.Context, change models.StateChange) error {
 	_, err := s.db.ExecContext(ctx,
-		`INSERT INTO state_changes (target_name, from_state, to_state, reason, timestamp) VALUES (?, ?, ?, ?, ?)`,
+		insertStateChangeSQL,
 		change.Target, string(change.From), string(change.To), change.Reason, change.Timestamp,
 	)
 	if err != nil {
@@ -148,9 +119,7 @@ func (s *SQLiteStore) Flush(ctx context.Context) error {
 	}
 	defer tx.Rollback()
 
-	stmt, err := tx.PrepareContext(ctx,
-		`INSERT INTO probe_results (target_name, success, latency_ms, error_message, status_code, dns_resolved, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?)`,
-	)
+	stmt, err := tx.PrepareContext(ctx, insertProbeResultSQL)
 	if err != nil {
 		return fmt.Errorf("prepare statement: %w", err)
 	}
