@@ -9,6 +9,7 @@ import (
 
 	"github.com/Masrkai/areyousad/internal/alerts"
 	"github.com/Masrkai/areyousad/internal/anchor"
+	"github.com/Masrkai/areyousad/internal/bandwidth"
 	"github.com/Masrkai/areyousad/internal/prober"
 	"github.com/Masrkai/areyousad/internal/state"
 	"github.com/Masrkai/areyousad/internal/storage"
@@ -25,10 +26,15 @@ type Scheduler struct {
 	alertMgr *alerts.Manager
 	targets  []models.Target
 	interval time.Duration
-	wg       sync.WaitGroup
-	cancel   context.CancelFunc
-	mu       sync.RWMutex
-	running  bool
+
+	// Bandwidth monitor
+	bwManager    *bandwidth.Manager
+	bwInterfaces []string
+
+	wg      sync.WaitGroup
+	cancel  context.CancelFunc
+	mu      sync.RWMutex
+	running bool
 }
 
 // NewScheduler creates a new monitoring scheduler.
@@ -57,6 +63,11 @@ func NewScheduler(
 	}
 }
 
+// SetBandwidthConfig configures bandwidth monitoring.
+func (s *Scheduler) SetBandwidthConfig(interfaces []string) {
+	s.bwInterfaces = interfaces
+}
+
 // Start begins the monitoring loop.
 func (s *Scheduler) Start() {
 	s.mu.Lock()
@@ -72,6 +83,26 @@ func (s *Scheduler) Start() {
 	s.running = true
 
 	s.logger.Info("scheduler started", "targets", len(s.targets), "interval", s.interval)
+
+	// Start bandwidth monitor if configured
+	if len(s.bwInterfaces) > 0 || true { // Always start for now
+		bwMgr, err := bandwidth.NewManager(s.logger)
+		if err != nil {
+			s.logger.Error("failed to create bandwidth manager", "error", err)
+		} else {
+			s.bwManager = bwMgr
+			bwMgr.SetSampleHandler(s.handleBandwidthSample)
+			bwMgr.SetProcessHandler(s.handleProcessBandwidth)
+
+			if err := bwMgr.Start(s.bwInterfaces); err != nil {
+				s.logger.Error("failed to start bandwidth monitor", "error", err)
+				bwMgr.Stop()
+				s.bwManager = nil
+			} else {
+				s.logger.Info("bandwidth monitor started", "interfaces", s.bwInterfaces)
+			}
+		}
+	}
 
 	s.wg.Add(1)
 	go s.flushLoop(ctx)
@@ -94,6 +125,12 @@ func (s *Scheduler) Stop() {
 	s.mu.Unlock()
 
 	s.wg.Wait()
+
+	// Stop bandwidth monitor
+	if s.bwManager != nil {
+		s.bwManager.Stop()
+		s.bwManager = nil
+	}
 
 	// Final flush with a fresh context, not the canceled one
 	flushCtx, flushCancel := context.WithTimeout(context.Background(), 10*time.Second)
@@ -124,7 +161,6 @@ func (s *Scheduler) targetLoop(ctx context.Context, target models.Target) {
 }
 
 // CheckTarget executes a single monitoring cycle for the given target.
-// Exported for testing and integration scenarios.
 func (s *Scheduler) CheckTarget(ctx context.Context, target models.Target) {
 	s.checkTarget(ctx, target)
 }
@@ -181,6 +217,49 @@ func (s *Scheduler) flushLoop(ctx context.Context) {
 			return
 		}
 	}
+}
+
+// handleBandwidthSample stores bandwidth samples from the eBPF monitor.
+func (s *Scheduler) handleBandwidthSample(sample models.BandwidthSample) {
+	if err := s.store.InsertBandwidthSample(context.Background(), sample); err != nil {
+		s.logger.Error("failed to insert bandwidth sample", "error", err)
+	}
+}
+
+// handleProcessBandwidth stores process bandwidth records from the eBPF monitor.
+func (s *Scheduler) handleProcessBandwidth(evt models.ProcessEvent) {
+	// Convert ProcessEvent to ProcessBandwidth model
+	dir := models.DirectionRx
+	if evt.Type == 0 { // connect
+		dir = models.DirectionTx // Outbound connection
+	}
+
+	pb := models.ProcessBandwidth{
+		Timestamp: evt.Timestamp,
+		PID:       int(evt.PID),
+		Comm:      evt.Comm,
+		Interface: s.getInterfaceName(evt.IfIndex),
+		IfIndex:   evt.IfIndex,
+		Direction: dir,
+		Bytes:     0, // We don't have per-process byte counts from fentry
+		Protocol:  "tcp",
+	}
+
+	if err := s.store.InsertProcessBandwidth(context.Background(), pb); err != nil {
+		s.logger.Error("failed to insert process bandwidth", "error", err)
+	}
+}
+
+// getInterfaceName returns the interface name for an ifindex from the bandwidth manager.
+func (s *Scheduler) getInterfaceName(ifindex int) string {
+	if s.bwManager == nil {
+		return ""
+	}
+	ifaces := s.bwManager.GetInterfaces()
+	if info, ok := ifaces[ifindex]; ok {
+		return info.Name
+	}
+	return ""
 }
 
 func (s *Scheduler) updateWaybarStatus() {

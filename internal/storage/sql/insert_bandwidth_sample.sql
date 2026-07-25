@@ -1,0 +1,1 @@
+INSERT INTO bandwidth_samples (iface, ifindex, direction, bytes, packets, timestamp) VALUES (?, ?, ?, ?, ?, ?)

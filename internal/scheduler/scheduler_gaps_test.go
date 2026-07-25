@@ -34,6 +34,9 @@ type anchorIface interface {
 type storeIface interface {
 	InsertResult(ctx context.Context, result models.ProbeResult) error
 	InsertStateChange(ctx context.Context, change models.StateChange) error
+	InsertBandwidthSample(ctx context.Context, sample models.BandwidthSample) error
+	InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error
+	UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error
 	Flush(ctx context.Context) error
 	Close() error
 	WriteWaybarStatus(states map[string]models.State) error
@@ -168,6 +171,24 @@ func (r *recordingStore) InsertStateChange(ctx context.Context, change models.St
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.stateChanges = append(r.stateChanges, change)
+	return nil
+}
+
+func (r *recordingStore) InsertBandwidthSample(ctx context.Context, sample models.BandwidthSample) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return nil
+}
+
+func (r *recordingStore) InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return nil
+}
+
+func (r *recordingStore) UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	return nil
 }
 

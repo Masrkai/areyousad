@@ -27,11 +27,11 @@ timeout = 2
 name = "Google Homepage"
 target = "https://google.com"
 
-# [[targets]]
-# name = "Cloudflare DNS"
-# target = "1.1.1.1"
-# port = 53
-# protocol = "tcp"
+[[targets]]
+name = "Cloudflare DNS"
+target = "1.1.1.1"
+port = 53
+protocol = "tcp"
 
 # [[targets]]
 # name = "Local Database"

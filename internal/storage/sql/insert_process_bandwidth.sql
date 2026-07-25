@@ -1,0 +1,1 @@
+INSERT INTO process_bandwidth (pid, comm, iface, ifindex, direction, bytes, protocol, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)

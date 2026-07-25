@@ -17,6 +17,9 @@ import (
 type Store interface {
 	InsertResult(ctx context.Context, result models.ProbeResult) error
 	InsertStateChange(ctx context.Context, change models.StateChange) error
+	InsertBandwidthSample(ctx context.Context, sample models.BandwidthSample) error
+	InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error
+	UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error
 	Flush(ctx context.Context) error
 	Close() error
 	WriteWaybarStatus(states map[string]models.State) error
@@ -51,10 +54,73 @@ func (rb *ringBuffer) drain() []models.ProbeResult {
 	return items
 }
 
+// bandwidthRingBuffer holds BandwidthSamples in memory before batch flush.
+type bandwidthRingBuffer struct {
+	mu       sync.Mutex
+	items    []models.BandwidthSample
+	capacity int
+}
+
+func newBandwidthRingBuffer(capacity int) *bandwidthRingBuffer {
+	return &bandwidthRingBuffer{
+		items:    make([]models.BandwidthSample, 0, capacity),
+		capacity: capacity,
+	}
+}
+
+func (rb *bandwidthRingBuffer) add(item models.BandwidthSample) bool {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	rb.items = append(rb.items, item)
+	return len(rb.items) >= rb.capacity
+}
+
+func (rb *bandwidthRingBuffer) drain() []models.BandwidthSample {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	items := rb.items
+	rb.items = make([]models.BandwidthSample, 0, rb.capacity)
+	return items
+}
+
+// processRingBuffer holds ProcessBandwidth in memory before batch flush.
+type processRingBuffer struct {
+	mu       sync.Mutex
+	items    []models.ProcessBandwidth
+	capacity int
+}
+
+func newProcessRingBuffer(capacity int) *processRingBuffer {
+	return &processRingBuffer{
+		items:    make([]models.ProcessBandwidth, 0, capacity),
+		capacity: capacity,
+	}
+}
+
+func (rb *processRingBuffer) add(item models.ProcessBandwidth) bool {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	rb.items = append(rb.items, item)
+	return len(rb.items) >= rb.capacity
+}
+
+func (rb *processRingBuffer) drain() []models.ProcessBandwidth {
+	rb.mu.Lock()
+	defer rb.mu.Unlock()
+	items := rb.items
+	rb.items = make([]models.ProcessBandwidth, 0, rb.capacity)
+	return items
+}
+
 // SQLiteStore implements Store using modernc.org/sqlite (pure Go, Turso-compatible).
 type SQLiteStore struct {
-	db     *sql.DB
-	buffer *ringBuffer
+	db                     *sql.DB
+	buffer                 *ringBuffer
+	bwBuffer               *bandwidthRingBuffer
+	procBuffer             *processRingBuffer
+	insertBandwidthSQL     string
+	insertProcessBWSQL     string
+	upsertInterfaceMetaSQL string
 }
 
 // NewSQLiteStore opens a connection to a local SQLite database and initializes schema.
@@ -68,14 +134,26 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 		return nil, fmt.Errorf("ping sqlite db: %w", err)
 	}
 
+	// Enable WAL mode for better concurrency
+	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
+		return nil, fmt.Errorf("enable WAL mode: %w", err)
+	}
+
 	store := &SQLiteStore{
-		db:     db,
-		buffer: newRingBuffer(100),
+		db:         db,
+		buffer:     newRingBuffer(100),
+		bwBuffer:   newBandwidthRingBuffer(1000),
+		procBuffer: newProcessRingBuffer(1000),
 	}
 
 	if err := store.initSchema(); err != nil {
 		return nil, fmt.Errorf("init schema: %w", err)
 	}
+
+	// Load SQL statements
+	store.insertBandwidthSQL = `INSERT INTO bandwidth_samples (iface, ifindex, direction, bytes, packets, timestamp) VALUES (?, ?, ?, ?, ?, ?)`
+	store.insertProcessBWSQL = `INSERT INTO process_bandwidth (pid, comm, iface, ifindex, direction, bytes, protocol, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	store.upsertInterfaceMetaSQL = `INSERT INTO interface_meta (iface, ifindex, type, ssid, bssid, signal_dbm, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(iface) DO UPDATE SET ifindex=excluded.ifindex, type=excluded.type, ssid=excluded.ssid, bssid=excluded.bssid, signal_dbm=excluded.signal_dbm, last_seen=excluded.last_seen`
 
 	return store, nil
 }
@@ -86,7 +164,6 @@ func (s *SQLiteStore) initSchema() error {
 }
 
 // InsertResult adds a probe result to the in-memory buffer.
-// If the buffer reaches capacity, it triggers an automatic flush.
 func (s *SQLiteStore) InsertResult(ctx context.Context, result models.ProbeResult) error {
 	if s.buffer.add(result) {
 		return s.Flush(ctx)
@@ -106,8 +183,49 @@ func (s *SQLiteStore) InsertStateChange(ctx context.Context, change models.State
 	return nil
 }
 
-// Flush persists all buffered probe results to the database.
+// InsertBandwidthSample adds a bandwidth sample to the buffer.
+func (s *SQLiteStore) InsertBandwidthSample(ctx context.Context, sample models.BandwidthSample) error {
+	if s.bwBuffer.add(sample) {
+		return s.flushBandwidth(ctx)
+	}
+	return nil
+}
+
+// InsertProcessBandwidth adds a process bandwidth record to the buffer.
+func (s *SQLiteStore) InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error {
+	if s.procBuffer.add(pb) {
+		return s.flushProcessBandwidth(ctx)
+	}
+	return nil
+}
+
+// UpsertInterfaceMeta inserts or updates interface metadata.
+func (s *SQLiteStore) UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error {
+	_, err := s.db.ExecContext(ctx,
+		s.upsertInterfaceMetaSQL,
+		meta.Name, meta.IfIndex, meta.Type, meta.SSID, meta.BSSID, meta.SignalDBm, meta.LastSeen,
+	)
+	if err != nil {
+		return fmt.Errorf("upsert interface meta: %w", err)
+	}
+	return nil
+}
+
+// Flush persists all buffered data to the database.
 func (s *SQLiteStore) Flush(ctx context.Context) error {
+	if err := s.flushProbeResults(ctx); err != nil {
+		return err
+	}
+	if err := s.flushBandwidth(ctx); err != nil {
+		return err
+	}
+	if err := s.flushProcessBandwidth(ctx); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *SQLiteStore) flushProbeResults(ctx context.Context) error {
 	items := s.buffer.drain()
 	if len(items) == 0 {
 		return nil
@@ -132,6 +250,80 @@ func (s *SQLiteStore) Flush(ctx context.Context) error {
 		)
 		if err != nil {
 			return fmt.Errorf("insert probe result: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLiteStore) flushBandwidth(ctx context.Context) error {
+	items := s.bwBuffer.drain()
+	if len(items) == 0 {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx, s.insertBandwidthSQL)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, item := range items {
+		dir := "rx"
+		if item.Direction == models.DirectionTx {
+			dir = "tx"
+		}
+		_, err := stmt.ExecContext(ctx,
+			item.Interface, item.IfIndex, dir, item.Bytes, item.Packets, item.Timestamp,
+		)
+		if err != nil {
+			return fmt.Errorf("insert bandwidth sample: %w", err)
+		}
+	}
+
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit transaction: %w", err)
+	}
+	return nil
+}
+
+func (s *SQLiteStore) flushProcessBandwidth(ctx context.Context) error {
+	items := s.procBuffer.drain()
+	if len(items) == 0 {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin transaction: %w", err)
+	}
+	defer tx.Rollback()
+
+	stmt, err := tx.PrepareContext(ctx, s.insertProcessBWSQL)
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer stmt.Close()
+
+	for _, item := range items {
+		dir := "rx"
+		if item.Direction == models.DirectionTx {
+			dir = "tx"
+		}
+		_, err := stmt.ExecContext(ctx,
+			item.PID, item.Comm, item.Interface, item.IfIndex, dir, item.Bytes, item.Protocol, item.Timestamp,
+		)
+		if err != nil {
+			return fmt.Errorf("insert process bandwidth: %w", err)
 		}
 	}
 

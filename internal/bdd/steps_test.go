@@ -535,6 +535,9 @@ func (m *mockAnchorBdd) Check(ctx context.Context) bool {
 type mockStore struct {
 	results      []models.ProbeResult
 	stateChanges []models.StateChange
+	bwSamples    []models.BandwidthSample
+	procBW       []models.ProcessBandwidth
+	ifaceMeta    []models.InterfaceInfo
 	waybar       bool
 }
 
@@ -544,6 +547,18 @@ func (m *mockStore) InsertResult(ctx context.Context, r models.ProbeResult) erro
 }
 func (m *mockStore) InsertStateChange(ctx context.Context, c models.StateChange) error {
 	m.stateChanges = append(m.stateChanges, c)
+	return nil
+}
+func (m *mockStore) InsertBandwidthSample(ctx context.Context, sample models.BandwidthSample) error {
+	m.bwSamples = append(m.bwSamples, sample)
+	return nil
+}
+func (m *mockStore) InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error {
+	m.procBW = append(m.procBW, pb)
+	return nil
+}
+func (m *mockStore) UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error {
+	m.ifaceMeta = append(m.ifaceMeta, meta)
 	return nil
 }
 func (m *mockStore) Flush(ctx context.Context) error { return nil }
