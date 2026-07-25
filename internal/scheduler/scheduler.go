@@ -84,28 +84,29 @@ func (s *Scheduler) Start() {
 
 	s.logger.Info("scheduler started", "targets", len(s.targets), "interval", s.interval)
 
-	// Start bandwidth monitor if configured
-	if len(s.bwInterfaces) > 0 || true { // Always start for now
-		bwMgr, err := bandwidth.NewManager(s.logger)
-		if err != nil {
-			s.logger.Error("failed to create bandwidth manager", "error", err)
-		} else {
-			s.bwManager = bwMgr
-			bwMgr.SetSampleHandler(s.handleBandwidthSample)
-			bwMgr.SetProcessHandler(s.handleProcessBandwidth)
+	// Start bandwidth monitor
+	bwMgr, err := bandwidth.NewManager(s.logger)
+	if err != nil {
+		s.logger.Error("failed to create bandwidth manager", "error", err)
+	} else {
+		s.bwManager = bwMgr
+		bwMgr.SetSampleHandler(s.handleBandwidthSample)
+		bwMgr.SetProcessHandler(s.handleProcessBandwidth)
 
-			if err := bwMgr.Start(s.bwInterfaces); err != nil {
-				s.logger.Error("failed to start bandwidth monitor", "error", err)
-				bwMgr.Stop()
-				s.bwManager = nil
-			} else {
-				s.logger.Info("bandwidth monitor started", "interfaces", s.bwInterfaces)
-			}
+		if err := bwMgr.Start(s.bwInterfaces); err != nil {
+			s.logger.Error("failed to start bandwidth monitor", "error", err)
+			bwMgr.Stop()
+			s.bwManager = nil
+		} else {
+			s.logger.Info("bandwidth monitor started", "interfaces", s.bwInterfaces)
 		}
 	}
 
 	s.wg.Add(1)
 	go s.flushLoop(ctx)
+
+	s.wg.Add(1)
+	go s.aggregationLoop(ctx)
 
 	for _, target := range s.targets {
 		s.wg.Add(1)
@@ -219,9 +220,31 @@ func (s *Scheduler) flushLoop(ctx context.Context) {
 	}
 }
 
+func (s *Scheduler) aggregationLoop(ctx context.Context) {
+	defer s.wg.Done()
+
+	ticker := time.NewTicker(5 * time.Minute)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ticker.C:
+			aggCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
+			if err := s.store.AggregateAndCleanup(aggCtx); err != nil {
+				s.logger.Error("failed to execute aggregation and cleanup", "error", err)
+			}
+			cancel()
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
 // handleBandwidthSample stores bandwidth samples from the eBPF monitor.
 func (s *Scheduler) handleBandwidthSample(sample models.BandwidthSample) {
-	if err := s.store.InsertBandwidthSample(context.Background(), sample); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.store.InsertBandwidthSample(ctx, sample); err != nil {
 		s.logger.Error("failed to insert bandwidth sample", "error", err)
 	}
 }
@@ -245,7 +268,9 @@ func (s *Scheduler) handleProcessBandwidth(evt models.ProcessEvent) {
 		Protocol:  "tcp",
 	}
 
-	if err := s.store.InsertProcessBandwidth(context.Background(), pb); err != nil {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if err := s.store.InsertProcessBandwidth(ctx, pb); err != nil {
 		s.logger.Error("failed to insert process bandwidth", "error", err)
 	}
 }

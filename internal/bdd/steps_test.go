@@ -563,6 +563,7 @@ func (m *mockStore) UpsertInterfaceMeta(ctx context.Context, meta models.Interfa
 }
 func (m *mockStore) Flush(ctx context.Context) error { return nil }
 func (m *mockStore) Close() error                    { return nil }
+func (m *mockStore) AggregateAndCleanup(ctx context.Context) error { return nil }
 func (m *mockStore) WriteWaybarStatus(states map[string]models.State) error {
 	m.waybar = true
 	return nil

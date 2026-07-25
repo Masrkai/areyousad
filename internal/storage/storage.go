@@ -21,103 +21,46 @@ type Store interface {
 	InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error
 	UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error
 	Flush(ctx context.Context) error
+	AggregateAndCleanup(ctx context.Context) error
 	Close() error
 	WriteWaybarStatus(states map[string]models.State) error
 }
 
-// ringBuffer holds ProbeResults in memory before batch flush.
-type ringBuffer struct {
+// ringBuffer holds items in memory before batch flush.
+type ringBuffer[T any] struct {
 	mu       sync.Mutex
-	items    []models.ProbeResult
+	items    []T
 	capacity int
 }
 
-func newRingBuffer(capacity int) *ringBuffer {
-	return &ringBuffer{
-		items:    make([]models.ProbeResult, 0, capacity),
+func newRingBuffer[T any](capacity int) *ringBuffer[T] {
+	return &ringBuffer[T]{
+		items:    make([]T, 0, capacity),
 		capacity: capacity,
 	}
 }
 
-func (rb *ringBuffer) add(item models.ProbeResult) bool {
+func (rb *ringBuffer[T]) add(item T) bool {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 	rb.items = append(rb.items, item)
 	return len(rb.items) >= rb.capacity
 }
 
-func (rb *ringBuffer) drain() []models.ProbeResult {
+func (rb *ringBuffer[T]) drain() []T {
 	rb.mu.Lock()
 	defer rb.mu.Unlock()
 	items := rb.items
-	rb.items = make([]models.ProbeResult, 0, rb.capacity)
-	return items
-}
-
-// bandwidthRingBuffer holds BandwidthSamples in memory before batch flush.
-type bandwidthRingBuffer struct {
-	mu       sync.Mutex
-	items    []models.BandwidthSample
-	capacity int
-}
-
-func newBandwidthRingBuffer(capacity int) *bandwidthRingBuffer {
-	return &bandwidthRingBuffer{
-		items:    make([]models.BandwidthSample, 0, capacity),
-		capacity: capacity,
-	}
-}
-
-func (rb *bandwidthRingBuffer) add(item models.BandwidthSample) bool {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-	rb.items = append(rb.items, item)
-	return len(rb.items) >= rb.capacity
-}
-
-func (rb *bandwidthRingBuffer) drain() []models.BandwidthSample {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-	items := rb.items
-	rb.items = make([]models.BandwidthSample, 0, rb.capacity)
-	return items
-}
-
-// processRingBuffer holds ProcessBandwidth in memory before batch flush.
-type processRingBuffer struct {
-	mu       sync.Mutex
-	items    []models.ProcessBandwidth
-	capacity int
-}
-
-func newProcessRingBuffer(capacity int) *processRingBuffer {
-	return &processRingBuffer{
-		items:    make([]models.ProcessBandwidth, 0, capacity),
-		capacity: capacity,
-	}
-}
-
-func (rb *processRingBuffer) add(item models.ProcessBandwidth) bool {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-	rb.items = append(rb.items, item)
-	return len(rb.items) >= rb.capacity
-}
-
-func (rb *processRingBuffer) drain() []models.ProcessBandwidth {
-	rb.mu.Lock()
-	defer rb.mu.Unlock()
-	items := rb.items
-	rb.items = make([]models.ProcessBandwidth, 0, rb.capacity)
+	rb.items = make([]T, 0, rb.capacity)
 	return items
 }
 
 // SQLiteStore implements Store using modernc.org/sqlite (pure Go, Turso-compatible).
 type SQLiteStore struct {
 	db                     *sql.DB
-	buffer                 *ringBuffer
-	bwBuffer               *bandwidthRingBuffer
-	procBuffer             *processRingBuffer
+	buffer                 *ringBuffer[models.ProbeResult]
+	bwBuffer               *ringBuffer[models.BandwidthSample]
+	procBuffer             *ringBuffer[models.ProcessBandwidth]
 	insertBandwidthSQL     string
 	insertProcessBWSQL     string
 	upsertInterfaceMetaSQL string
@@ -141,9 +84,9 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 
 	store := &SQLiteStore{
 		db:         db,
-		buffer:     newRingBuffer(100),
-		bwBuffer:   newBandwidthRingBuffer(1000),
-		procBuffer: newProcessRingBuffer(1000),
+		buffer:     newRingBuffer[models.ProbeResult](100),
+		bwBuffer:   newRingBuffer[models.BandwidthSample](1000),
+		procBuffer: newRingBuffer[models.ProcessBandwidth](1000),
 	}
 
 	if err := store.initSchema(); err != nil {
@@ -351,6 +294,32 @@ func (s *SQLiteStore) WriteWaybarStatus(states map[string]models.State) error {
 
 	content := fmt.Sprintf(`{"text": "UP:%d DOWN:%d", "class": "%s"}`+"\n", upCount, downCount, className)
 	return writeFileAtomic("/tmp/areyousad_status.json", []byte(content))
+}
+
+// AggregateAndCleanup performs minute/hour rollups and retention cleanups.
+func (s *SQLiteStore) AggregateAndCleanup(ctx context.Context) error {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin tx for aggregation: %w", err)
+	}
+	defer tx.Rollback()
+
+	// 1. Rollup 1min
+	if _, err = tx.ExecContext(ctx, aggregate1MinSQL); err != nil {
+		return fmt.Errorf("rollup 1min: %w", err)
+	}
+
+	// 2. Rollup 1hr
+	if _, err = tx.ExecContext(ctx, aggregate1HrSQL); err != nil {
+		return fmt.Errorf("rollup 1hr: %w", err)
+	}
+
+	// 3. Retention cleanups
+	if _, err = tx.ExecContext(ctx, cleanupRetentionSQL); err != nil {
+		return fmt.Errorf("retention cleanup: %w", err)
+	}
+
+	return tx.Commit()
 }
 
 // Close flushes any remaining buffered data and closes the database connection.

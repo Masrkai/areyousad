@@ -73,6 +73,10 @@ func (m *mockStore) Close() error {
 	return nil
 }
 
+func (m *mockStore) AggregateAndCleanup(ctx context.Context) error {
+	return nil
+}
+
 func (m *mockStore) WriteWaybarStatus(states map[string]models.State) error {
 	m.waybarWritten = true
 	return nil

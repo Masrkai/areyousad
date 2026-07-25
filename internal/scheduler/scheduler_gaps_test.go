@@ -38,6 +38,7 @@ type storeIface interface {
 	InsertProcessBandwidth(ctx context.Context, pb models.ProcessBandwidth) error
 	UpsertInterfaceMeta(ctx context.Context, meta models.InterfaceInfo) error
 	Flush(ctx context.Context) error
+	AggregateAndCleanup(ctx context.Context) error
 	Close() error
 	WriteWaybarStatus(states map[string]models.State) error
 }
@@ -200,6 +201,8 @@ func (r *recordingStore) Flush(ctx context.Context) error {
 }
 
 func (r *recordingStore) Close() error { return nil }
+
+func (r *recordingStore) AggregateAndCleanup(ctx context.Context) error { return nil }
 
 func (r *recordingStore) WriteWaybarStatus(states map[string]models.State) error {
 	r.mu.Lock()

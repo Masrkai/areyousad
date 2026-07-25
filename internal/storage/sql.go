@@ -13,3 +13,12 @@ var insertStateChangeSQL string
 
 //go:embed sql/insert_probe_result.sql
 var insertProbeResultSQL string
+
+//go:embed sql/aggregate_1min.sql
+var aggregate1MinSQL string
+
+//go:embed sql/aggregate_1hr.sql
+var aggregate1HrSQL string
+
+//go:embed sql/cleanup_retention.sql
+var cleanupRetentionSQL string
