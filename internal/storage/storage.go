@@ -24,6 +24,10 @@ type Store interface {
 	AggregateAndCleanup(ctx context.Context) error
 	Close() error
 	WriteWaybarStatus(states map[string]models.State) error
+	GetLatestStates(ctx context.Context) (map[string]models.State, error)
+	GetBandwidthSamples(ctx context.Context, iface string, since time.Time) ([]models.BandwidthSample, error)
+	GetInterfaceMeta(ctx context.Context) ([]models.InterfaceInfo, error)
+	GetTopProcesses(ctx context.Context, since time.Time) ([]models.ProcessBandwidth, error)
 }
 
 // ringBuffer holds items in memory before batch flush.
@@ -95,7 +99,7 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 
 	// Load SQL statements
 	store.insertBandwidthSQL = `INSERT INTO bandwidth_samples (iface, ifindex, direction, bytes, packets, timestamp) VALUES (?, ?, ?, ?, ?, ?)`
-	store.insertProcessBWSQL = `INSERT INTO process_bandwidth (pid, comm, iface, ifindex, direction, bytes, protocol, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
+	store.insertProcessBWSQL = `INSERT INTO process_bandwidth (pid, comm, service_name, cgroup_path, cgroup_id, direction, bytes, packets, protocol, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
 	store.upsertInterfaceMetaSQL = `INSERT INTO interface_meta (iface, ifindex, type, ssid, bssid, signal_dbm, last_seen) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(iface) DO UPDATE SET ifindex=excluded.ifindex, type=excluded.type, ssid=excluded.ssid, bssid=excluded.bssid, signal_dbm=excluded.signal_dbm, last_seen=excluded.last_seen`
 
 	return store, nil
@@ -263,7 +267,7 @@ func (s *SQLiteStore) flushProcessBandwidth(ctx context.Context) error {
 			dir = "tx"
 		}
 		_, err := stmt.ExecContext(ctx,
-			item.PID, item.Comm, item.Interface, item.IfIndex, dir, item.Bytes, item.Protocol, item.Timestamp,
+			item.PID, item.Comm, item.ServiceName, item.CgroupPath, item.CgroupID, dir, item.Bytes, item.Packets, item.Protocol, item.Timestamp,
 		)
 		if err != nil {
 			return fmt.Errorf("insert process bandwidth: %w", err)
@@ -329,6 +333,91 @@ func (s *SQLiteStore) Close() error {
 
 	_ = s.Flush(ctx)
 	return s.db.Close()
+}
+
+// GetLatestStates retrieves the latest state for each monitored target.
+func (s *SQLiteStore) GetLatestStates(ctx context.Context) (map[string]models.State, error) {
+	rows, err := s.db.QueryContext(ctx, getLatestStatesSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	states := make(map[string]models.State)
+	for rows.Next() {
+		var target string
+		var stateStr string
+		var ts time.Time
+		var reason string
+		if err := rows.Scan(&target, &stateStr, &ts, &reason); err != nil {
+			continue
+		}
+		states[target] = models.State(stateStr)
+	}
+	return states, nil
+}
+
+// GetBandwidthSamples retrieves bandwidth samples for an interface since a given time.
+func (s *SQLiteStore) GetBandwidthSamples(ctx context.Context, iface string, since time.Time) ([]models.BandwidthSample, error) {
+	rows, err := s.db.QueryContext(ctx, getBandwidthSamplesSQL, iface, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var samples []models.BandwidthSample
+	for rows.Next() {
+		var sample models.BandwidthSample
+		var dir string
+		if err := rows.Scan(&sample.Interface, &sample.IfIndex, &dir, &sample.Bytes, &sample.Packets, &sample.Timestamp); err != nil {
+			continue
+		}
+		sample.Direction = models.Direction(dir)
+		samples = append(samples, sample)
+	}
+	return samples, nil
+}
+
+// GetInterfaceMeta retrieves metadata for all discovered network interfaces.
+func (s *SQLiteStore) GetInterfaceMeta(ctx context.Context) ([]models.InterfaceInfo, error) {
+	rows, err := s.db.QueryContext(ctx, getInterfaceMetaSQL)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var infos []models.InterfaceInfo
+	for rows.Next() {
+		var info models.InterfaceInfo
+		var typeStr string
+		if err := rows.Scan(&info.Name, &info.IfIndex, &typeStr, &info.SSID, &info.BSSID, &info.SignalDBm, &info.LastSeen); err != nil {
+			continue
+		}
+		info.Type = models.InterfaceType(typeStr)
+		infos = append(infos, info)
+	}
+	return infos, nil
+}
+
+// GetTopProcesses retrieves recent process bandwidth records.
+func (s *SQLiteStore) GetTopProcesses(ctx context.Context, since time.Time) ([]models.ProcessBandwidth, error) {
+	rows, err := s.db.QueryContext(ctx, getTopProcessesSQL, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var pbs []models.ProcessBandwidth
+	for rows.Next() {
+		var pb models.ProcessBandwidth
+		var dir string
+		if err := rows.Scan(&pb.PID, &pb.Comm, &pb.ServiceName, &pb.CgroupPath, &pb.CgroupID, &dir, &pb.Bytes, &pb.Packets, &pb.Protocol, &pb.Timestamp); err != nil {
+			continue
+		}
+		pb.Direction = models.Direction(dir)
+		pbs = append(pbs, pb)
+	}
+	return pbs, nil
 }
 
 func writeFileAtomic(path string, data []byte) error {

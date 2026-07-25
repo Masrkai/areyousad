@@ -82,6 +82,22 @@ func (m *mockStore) WriteWaybarStatus(states map[string]models.State) error {
 	return nil
 }
 
+func (m *mockStore) GetLatestStates(ctx context.Context) (map[string]models.State, error) {
+	return nil, nil
+}
+
+func (m *mockStore) GetBandwidthSamples(ctx context.Context, iface string, since time.Time) ([]models.BandwidthSample, error) {
+	return nil, nil
+}
+
+func (m *mockStore) GetInterfaceMeta(ctx context.Context) ([]models.InterfaceInfo, error) {
+	return nil, nil
+}
+
+func (m *mockStore) GetTopProcesses(ctx context.Context, since time.Time) ([]models.ProcessBandwidth, error) {
+	return nil, nil
+}
+
 func TestScheduler_CheckTarget_StateTransition(t *testing.T) {
 	mockP := &mockProber{
 		results: map[string]models.ProbeResult{

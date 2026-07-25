@@ -1,1 +1,1 @@
-INSERT INTO process_bandwidth (pid, comm, iface, ifindex, direction, bytes, protocol, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+INSERT INTO process_bandwidth (pid, comm, service_name, cgroup_path, cgroup_id, direction, bytes, packets, protocol, timestamp) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)

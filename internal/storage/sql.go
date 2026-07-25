@@ -22,3 +22,15 @@ var aggregate1HrSQL string
 
 //go:embed sql/cleanup_retention.sql
 var cleanupRetentionSQL string
+
+//go:embed sql/get_latest_states.sql
+var getLatestStatesSQL string
+
+//go:embed sql/get_bandwidth_samples.sql
+var getBandwidthSamplesSQL string
+
+//go:embed sql/get_interface_meta.sql
+var getInterfaceMetaSQL string
+
+//go:embed sql/get_top_processes.sql
+var getTopProcessesSQL string

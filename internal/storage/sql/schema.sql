@@ -70,16 +70,18 @@ CREATE TABLE IF NOT EXISTS process_bandwidth (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
 	pid INTEGER NOT NULL,
 	comm TEXT NOT NULL,
-	iface TEXT NOT NULL,
-	ifindex INTEGER NOT NULL,
+	service_name TEXT NOT NULL DEFAULT '',
+	cgroup_path TEXT NOT NULL DEFAULT '',
+	cgroup_id INTEGER NOT NULL DEFAULT 0,
 	direction TEXT NOT NULL,
 	bytes INTEGER NOT NULL,
-	protocol TEXT NOT NULL, -- 'tcp' or 'udp'
+	packets INTEGER NOT NULL DEFAULT 0,
+	protocol TEXT NOT NULL DEFAULT 'tcp',
 	timestamp DATETIME DEFAULT CURRENT_TIMESTAMP
 );
 
 CREATE INDEX IF NOT EXISTS idx_process_bandwidth_pid_ts ON process_bandwidth(pid, timestamp);
-CREATE INDEX IF NOT EXISTS idx_process_bandwidth_iface_ts ON process_bandwidth(iface, timestamp);
+CREATE INDEX IF NOT EXISTS idx_process_bandwidth_svc_ts ON process_bandwidth(service_name, timestamp);
 
 CREATE TABLE IF NOT EXISTS interface_meta (
 	iface TEXT PRIMARY KEY,

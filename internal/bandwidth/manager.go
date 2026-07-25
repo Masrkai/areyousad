@@ -6,276 +6,222 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"net"
+	"path/filepath"
 	"sync"
 	"time"
 
 	"github.com/Masrkai/areyousad/pkg/models"
 	"github.com/cilium/ebpf/link"
 	"github.com/cilium/ebpf/ringbuf"
-	"github.com/mdlayher/wifi"
-	"github.com/vishvananda/netlink"
+	"golang.org/x/sys/unix"
 )
 
-// Direction represents traffic direction
 type Direction = models.Direction
 
-// InterfaceInfo holds network interface metadata
-type InterfaceInfo struct {
+type ServiceInfo struct {
 	Name       string
-	Index      int
-	Type       string // "ethernet" or "wifi"
-	SSID       string
-	BSSID      string
-	SignalDbm  int
-	LastUpdate time.Time
+	CgroupPath string
+	CgroupID   uint64
 }
 
-// BandwidthSample represents a per-second bandwidth measurement
-type BandwidthSample = models.BandwidthSample
+type ServiceSample struct {
+	Timestamp   time.Time
+	ServiceName string
+	CgroupPath  string
+	CgroupID    uint64
+	Direction   Direction
+	Bytes       uint64
+	Packets     uint64
+}
 
-// ProcessEvent represents a process network event (connect/close)
 type ProcessEvent = models.ProcessEvent
 
-// Manager manages eBPF programs for bandwidth monitoring
 type Manager struct {
-	logger        *slog.Logger
-	bandwidthObjs bandwidthObjects
-	processObjs   processObjects
+	logger       *slog.Logger
+	cgroupObjs   bandwidthCgroupObjects
+	sampleReader *ringbuf.Reader
 
-	// XDP links for each interface
-	xdpLinks []link.Link
+	services      map[string]*ServiceInfo
+	cgroupIDMap   map[uint64]*ServiceInfo
+	pendingSamples map[string]map[Direction]*ServiceSample
+	mu            sync.RWMutex
 
-	// Ring buffer readers
-	sampleReader  *ringbuf.Reader
-	processReader *ringbuf.Reader
-
-	// Interface tracking
-	interfaces     map[int]*InterfaceInfo
-	pendingSamples map[int]map[Direction]*BandwidthSample
-	ifaceMu        sync.RWMutex
-
-	// Callbacks
-	onSample  func(BandwidthSample)
+	onSample  func(ServiceSample)
 	onProcess func(ProcessEvent)
 
-	// Control
 	ctx    context.Context
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
 }
 
-// NewManager creates a new bandwidth manager
 func NewManager(logger *slog.Logger) (*Manager, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-
 	ctx, cancel := context.WithCancel(context.Background())
-
-	m := &Manager{
+	return &Manager{
 		logger:         logger,
-		interfaces:     make(map[int]*InterfaceInfo),
-		pendingSamples: make(map[int]map[Direction]*BandwidthSample),
+		services:       make(map[string]*ServiceInfo),
+		cgroupIDMap:    make(map[uint64]*ServiceInfo),
+		pendingSamples: make(map[string]map[Direction]*ServiceSample),
 		ctx:            ctx,
 		cancel:         cancel,
-	}
-
-	return m, nil
+	}, nil
 }
 
-// SetSampleHandler sets the callback for bandwidth samples
-func (m *Manager) SetSampleHandler(h func(BandwidthSample)) {
+func (m *Manager) SetSampleHandler(h func(ServiceSample)) {
 	m.onSample = h
 }
 
-// SetProcessHandler sets the callback for process events
 func (m *Manager) SetProcessHandler(h func(ProcessEvent)) {
 	m.onProcess = h
 }
 
-// Start loads eBPF programs, attaches to interfaces, and starts polling
-func (m *Manager) Start(interfaces []string) error {
-	m.logger.Info("starting bandwidth manager", "interfaces", interfaces)
+func (m *Manager) Start() error {
+	m.logger.Info("starting cgroup bandwidth manager")
 
-	// Load eBPF programs
 	if err := m.loadPrograms(); err != nil {
 		return fmt.Errorf("load programs: %w", err)
 	}
 
-	// Discover interfaces
-	ifaces, err := m.discoverInterfaces(interfaces)
+	services, err := m.discoverServices()
 	if err != nil {
-		return fmt.Errorf("discover interfaces: %w", err)
+		return fmt.Errorf("discover services: %w", err)
 	}
 
-	// Attach XDP to each interface
-	if err := m.attachXDP(ifaces); err != nil {
-		return fmt.Errorf("attach XDP: %w", err)
+	for _, svc := range services {
+		if err := m.attachToCgroup(svc); err != nil {
+			m.logger.Warn("failed to attach to cgroup", "service", svc.Name, "error", err)
+			continue
+		}
 	}
 
-	// Start ring buffer readers
 	if err := m.startReaders(); err != nil {
 		return fmt.Errorf("start readers: %w", err)
 	}
 
-	// Start periodic sample flusher
 	m.wg.Add(1)
 	go m.flushLoop()
 
-	// Start interface SSID monitor
 	m.wg.Add(1)
-	go m.ssidMonitorLoop()
+	go m.updateServicesLoop()
 
-	m.logger.Info("bandwidth manager started")
+	m.logger.Info("cgroup bandwidth manager started", "services", len(services))
 	return nil
 }
 
-// Stop stops the manager and cleans up
 func (m *Manager) Stop() error {
 	m.logger.Info("stopping bandwidth manager")
 	m.cancel()
 	m.wg.Wait()
 
-	// Detach XDP links
-	for _, l := range m.xdpLinks {
-		l.Close()
-	}
-
-	// Close readers
 	if m.sampleReader != nil {
 		m.sampleReader.Close()
 	}
-	if m.processReader != nil {
-		m.processReader.Close()
-	}
-
-	// Close eBPF objects
-	m.bandwidthObjs.Close()
-	m.processObjs.Close()
+	m.cgroupObjs.Close()
 
 	m.logger.Info("bandwidth manager stopped")
 	return nil
 }
 
-// loadPrograms loads the eBPF object files
 func (m *Manager) loadPrograms() error {
-	// Load bandwidth program (XDP)
-	if err := loadBandwidthObjects(&m.bandwidthObjs, nil); err != nil {
-		return fmt.Errorf("load bandwidth objects: %w", err)
+	if err := loadBandwidthCgroupObjects(&m.cgroupObjs, nil); err != nil {
+		return fmt.Errorf("load bandwidth cgroup objects: %w", err)
 	}
-
-	// Load process program (fentry)
-	if err := loadProcessObjects(&m.processObjs, nil); err != nil {
-		return fmt.Errorf("load process objects: %w", err)
-	}
-
 	return nil
 }
 
-// discoverInterfaces finds and tracks network interfaces
-func (m *Manager) discoverInterfaces(filter []string) ([]netlink.Link, error) {
-	links, err := netlink.LinkList()
+func (m *Manager) discoverServices() ([]*ServiceInfo, error) {
+	pattern := "/sys/fs/cgroup/system.slice/*.service"
+	matches, err := filepath.Glob(pattern)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("glob systemd services: %w", err)
 	}
 
-	var result []netlink.Link
-	for _, lnk := range links {
-		attrs := lnk.Attrs()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 
-		// Skip loopback
-		if attrs.Flags&net.FlagLoopback != 0 {
+	for _, path := range matches {
+		name := filepath.Base(path)
+		cgroupFD, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+		if err != nil {
+			m.logger.Warn("cannot open cgroup dir", "service", name, "error", err)
 			continue
 		}
-
-		// Filter by name if provided
-		if len(filter) > 0 {
-			found := false
-			for _, f := range filter {
-				if f == attrs.Name {
-					found = true
-					break
-				}
-			}
-			if !found {
-				continue
-			}
+		var cgroupID unix.Stat_t
+		if err := unix.Fstat(cgroupFD, &cgroupID); err != nil {
+			unix.Close(cgroupFD)
+			m.logger.Warn("cannot stat cgroup dir", "service", name, "error", err)
+			continue
 		}
+		unix.Close(cgroupFD)
 
-		// Determine interface type
-		ifaceType := "other"
-		if attrs.HardwareAddr != nil && len(attrs.HardwareAddr) > 0 {
-			ifaceType = "ethernet"
-			// Will be refined in ssidMonitorLoop for wifi
+		info := &ServiceInfo{
+			Name:       name,
+			CgroupPath: path,
+			CgroupID:   cgroupID.Ino,
 		}
-
-		info := &InterfaceInfo{
-			Name:       attrs.Name,
-			Index:      attrs.Index,
-			Type:       ifaceType,
-			LastUpdate: time.Now(),
-		}
-
-		m.ifaceMu.Lock()
-		m.interfaces[attrs.Index] = info
-		m.pendingSamples[attrs.Index] = make(map[Direction]*BandwidthSample)
-		m.ifaceMu.Unlock()
-
-		result = append(result, lnk)
+		m.services[name] = info
+		m.cgroupIDMap[info.CgroupID] = info
+		m.pendingSamples[name] = make(map[Direction]*ServiceSample)
 	}
 
+	var result []*ServiceInfo
+	for _, svc := range m.services {
+		result = append(result, svc)
+	}
 	return result, nil
 }
 
-// attachXDP attaches XDP programs to interfaces
-func (m *Manager) attachXDP(links []netlink.Link) error {
-	for _, lnk := range links {
-		attrs := lnk.Attrs()
+func (m *Manager) attachToCgroup(svc *ServiceInfo) error {
+	cgFD, err := unix.Open(svc.CgroupPath, unix.O_RDONLY|unix.O_DIRECTORY, 0)
+	if err != nil {
+		return fmt.Errorf("open cgroup %s: %w", svc.Name, err)
+	}
+	defer unix.Close(cgFD)
 
-		// Attach XDP (ingress only)
-		xdpLink, err := link.AttachXDP(link.XDPOptions{
-			Interface: attrs.Index,
-			Program:   m.bandwidthObjs.XdpProgFunc,
-		})
-		if err != nil {
-			m.logger.Warn("failed to attach XDP", "iface", attrs.Name, "error", err)
-			continue
-		}
-		m.xdpLinks = append(m.xdpLinks, xdpLink)
-
-		m.logger.Info("attached XDP", "iface", attrs.Name, "index", attrs.Index)
+	ingressLink, err := link.AttachCgroup(link.CgroupOptions{
+		Path:    svc.CgroupPath,
+		Attach:  unix.BPF_CGROUP_INET_INGRESS,
+		Program: m.cgroupObjs.CgroupIngress,
+	})
+	if err != nil {
+		return fmt.Errorf("attach ingress to %s: %w", svc.Name, err)
 	}
 
+	egressLink, err := link.AttachCgroup(link.CgroupOptions{
+		Path:    svc.CgroupPath,
+		Attach:  unix.BPF_CGROUP_INET_EGRESS,
+		Program: m.cgroupObjs.CgroupEgress,
+	})
+	if err != nil {
+		ingressLink.Close()
+		return fmt.Errorf("attach egress to %s: %w", svc.Name, err)
+	}
+
+	m.logger.Info("attached cgroup bpf",
+		"service", svc.Name,
+		"path", svc.CgroupPath,
+		"cgroup_id", svc.CgroupID,
+	)
+
+	_ = egressLink
+	_ = ingressLink
 	return nil
 }
 
-// startReaders starts ring buffer readers
 func (m *Manager) startReaders() error {
-	// Bandwidth samples reader
-	sampleReader, err := ringbuf.NewReader(m.bandwidthObjs.Samples)
+	reader, err := ringbuf.NewReader(m.cgroupObjs.CgroupSamples)
 	if err != nil {
-		return fmt.Errorf("create sample reader: %w", err)
+		return fmt.Errorf("create cgroup sample reader: %w", err)
 	}
-	m.sampleReader = sampleReader
+	m.sampleReader = reader
 
 	m.wg.Add(1)
 	go m.readSamples()
-
-	// Process events reader
-	processReader, err := ringbuf.NewReader(m.processObjs.Events)
-	if err != nil {
-		return fmt.Errorf("create process reader: %w", err)
-	}
-	m.processReader = processReader
-
-	m.wg.Add(1)
-	go m.readProcessEvents()
-
 	return nil
 }
 
-// readSamples reads bandwidth samples from ring buffer
 func (m *Manager) readSamples() {
 	defer m.wg.Done()
 
@@ -292,58 +238,73 @@ func (m *Manager) readSamples() {
 				m.logger.Error("read sample error", "error", err)
 				continue
 			}
-
 			m.handleSample(record.RawSample)
 		}
 	}
 }
 
-// handleSample processes a bandwidth sample from ring buffer
 func (m *Manager) handleSample(data []byte) {
 	if len(data) < 24 {
 		return
 	}
 
-	// Check for flush marker
-	ifindex := binary.LittleEndian.Uint32(data[0:4])
-	if ifindex == 0xFFFFFFFF {
+	cgroupID := binary.LittleEndian.Uint64(data[0:8])
+	if cgroupID == 0xFFFFFFFFFFFFFFFF {
 		m.flushPendingSamples()
 		return
 	}
 
-	// Direction is not tracked per-sample in XDP mode, use RX
-	direction := models.DirectionRx
-	bytes := binary.LittleEndian.Uint64(data[8:16])
-	packets := binary.LittleEndian.Uint64(data[16:24])
+	rxBytes := binary.LittleEndian.Uint64(data[8:16])
+	rxPkts := binary.LittleEndian.Uint64(data[16:24])
+	txBytes := binary.LittleEndian.Uint64(data[24:32])
+	txPkts := binary.LittleEndian.Uint64(data[32:40])
 
-	// Update pending sample
-	m.ifaceMu.Lock()
-	ifaceSamples := m.pendingSamples[int(ifindex)]
-	if ifaceSamples == nil {
-		ifaceSamples = make(map[Direction]*BandwidthSample)
-		m.pendingSamples[int(ifindex)] = ifaceSamples
+	m.mu.RLock()
+	svc, ok := m.cgroupIDMap[cgroupID]
+	m.mu.RUnlock()
+
+	if !ok {
+		return
 	}
 
-	sample := ifaceSamples[direction]
-	if sample == nil {
-		sample = &BandwidthSample{
-			Timestamp: time.Now(),
-			Interface: m.getInterfaceNameUnlocked(int(ifindex)),
-			IfIndex:   int(ifindex),
-			Direction: direction,
+	m.mu.Lock()
+	if rxBytes > 0 {
+		sample := m.pendingSamples[svc.Name][models.DirectionRx]
+		if sample == nil {
+			sample = &ServiceSample{
+				Timestamp:   time.Now(),
+				ServiceName: svc.Name,
+				CgroupPath:  svc.CgroupPath,
+				CgroupID:    svc.CgroupID,
+				Direction:   models.DirectionRx,
+			}
+			m.pendingSamples[svc.Name][models.DirectionRx] = sample
 		}
-		ifaceSamples[direction] = sample
+		sample.Bytes += rxBytes
+		sample.Packets += rxPkts
 	}
 
-	sample.Bytes += bytes
-	sample.Packets += packets
-	m.ifaceMu.Unlock()
+	if txBytes > 0 {
+		sample := m.pendingSamples[svc.Name][models.DirectionTx]
+		if sample == nil {
+			sample = &ServiceSample{
+				Timestamp:   time.Now(),
+				ServiceName: svc.Name,
+				CgroupPath:  svc.CgroupPath,
+				CgroupID:    svc.CgroupID,
+				Direction:   models.DirectionTx,
+			}
+			m.pendingSamples[svc.Name][models.DirectionTx] = sample
+		}
+		sample.Bytes += txBytes
+		sample.Packets += txPkts
+	}
+	m.mu.Unlock()
 }
 
-// flushPendingSamples emits all pending samples via callback
 func (m *Manager) flushPendingSamples() {
-	m.ifaceMu.Lock()
-	defer m.ifaceMu.Unlock()
+	m.mu.Lock()
+	defer m.mu.Unlock()
 
 	if m.onSample == nil {
 		return
@@ -357,15 +318,12 @@ func (m *Manager) flushPendingSamples() {
 			}
 			sample.Timestamp = now
 			m.onSample(*sample)
-
-			// Reset for next interval
 			sample.Bytes = 0
 			sample.Packets = 0
 		}
 	}
 }
 
-// flushLoop periodically flushes pending samples
 func (m *Manager) flushLoop() {
 	defer m.wg.Done()
 
@@ -382,145 +340,28 @@ func (m *Manager) flushLoop() {
 	}
 }
 
-// readProcessEvents reads process connection events from ring buffer
-func (m *Manager) readProcessEvents() {
+func (m *Manager) updateServicesLoop() {
 	defer m.wg.Done()
 
-	for {
-		select {
-		case <-m.ctx.Done():
-			return
-		default:
-			record, err := m.processReader.Read()
-			if err != nil {
-				if errors.Is(err, ringbuf.ErrClosed) {
-					return
-				}
-				m.logger.Error("read process event error", "error", err)
-				continue
-			}
-
-			m.handleProcessEvent(record.RawSample)
-		}
-	}
-}
-
-// handleProcessEvent processes a process event from ring buffer
-func (m *Manager) handleProcessEvent(data []byte) {
-	if len(data) < 32 {
-		return
-	}
-
-	evt := models.ProcessEvent{
-		Timestamp: time.Now(),
-		PID:       binary.LittleEndian.Uint32(data[0:4]),
-		TID:       binary.LittleEndian.Uint32(data[4:8]),
-		Comm:      string(data[8:24]),
-		Sport:     binary.LittleEndian.Uint16(data[24:26]),
-		Dport:     binary.LittleEndian.Uint16(data[26:28]),
-		Saddr:     net.IP(data[28:32]).String(),
-		Daddr:     net.IP(data[32:36]).String(),
-		Protocol:  data[36],
-		Type:      data[37],
-	}
-
-	// Trim null bytes from comm
-	for i, b := range evt.Comm {
-		if b == 0 {
-			evt.Comm = evt.Comm[:i]
-			break
-		}
-	}
-
-	if m.onProcess != nil {
-		m.onProcess(evt)
-	}
-}
-
-// ssidMonitorLoop periodically updates SSID info for wifi interfaces
-func (m *Manager) ssidMonitorLoop() {
-	defer m.wg.Done()
-
-	ticker := time.NewTicker(30 * time.Second)
+	ticker := time.NewTicker(60 * time.Second)
 	defer ticker.Stop()
-
-	// Initial scan
-	m.updateSSIDs()
 
 	for {
 		select {
 		case <-m.ctx.Done():
 			return
 		case <-ticker.C:
-			m.updateSSIDs()
+			m.discoverServices()
 		}
 	}
 }
 
-// updateSSIDs queries wireless interfaces for SSID info
-func (m *Manager) updateSSIDs() {
-	client, err := wifi.New()
-	if err != nil {
-		m.logger.Debug("wifi client not available", "error", err)
-		return
-	}
-	defer client.Close()
+func (m *Manager) GetServices() map[string]*ServiceInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
 
-	// Get all wifi interfaces
-	ifaces, err := client.Interfaces()
-	if err != nil {
-		m.logger.Debug("get wifi interfaces error", "error", err)
-		return
-	}
-
-	for _, iface := range ifaces {
-		m.ifaceMu.Lock()
-		info, ok := m.interfaces[iface.Index]
-		if ok {
-			// Update type to wifi
-			info.Type = "wifi"
-
-			// Get BSS info (SSID, BSSID)
-			bss, err := client.BSS(iface)
-			if err == nil && bss != nil {
-				info.SSID = bss.SSID
-				info.BSSID = bss.BSSID.String()
-			}
-
-			// Get StationInfo for signal strength
-			stations, err := client.StationInfo(iface)
-			if err == nil && len(stations) > 0 {
-				// Use the first station's signal
-				info.SignalDbm = stations[0].Signal
-			}
-
-			info.LastUpdate = time.Now()
-		}
-		m.ifaceMu.Unlock()
-	}
-}
-
-// getInterfaceName returns the interface name for an ifindex
-func (m *Manager) getInterfaceName(ifindex int) string {
-	m.ifaceMu.RLock()
-	defer m.ifaceMu.RUnlock()
-	return m.getInterfaceNameUnlocked(ifindex)
-}
-
-func (m *Manager) getInterfaceNameUnlocked(ifindex int) string {
-	if info, ok := m.interfaces[ifindex]; ok {
-		return info.Name
-	}
-	return fmt.Sprintf("if%d", ifindex)
-}
-
-// GetInterfaces returns current interface info
-func (m *Manager) GetInterfaces() map[int]*InterfaceInfo {
-	m.ifaceMu.RLock()
-	defer m.ifaceMu.RUnlock()
-
-	result := make(map[int]*InterfaceInfo)
-	for k, v := range m.interfaces {
+	result := make(map[string]*ServiceInfo, len(m.services))
+	for k, v := range m.services {
 		result[k] = v
 	}
 	return result

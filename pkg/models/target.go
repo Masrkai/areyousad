@@ -106,14 +106,16 @@ type InterfaceInfo struct {
 
 // ProcessBandwidth represents bandwidth usage attributed to a process.
 type ProcessBandwidth struct {
-	Timestamp time.Time
-	PID       int
-	Comm      string
-	Interface string
-	IfIndex   int
-	Direction Direction
-	Bytes     uint64
-	Protocol  string // "tcp" | "udp"
+	Timestamp   time.Time
+	PID         int
+	Comm        string
+	ServiceName string
+	CgroupPath  string
+	CgroupID    uint64
+	Direction   Direction
+	Bytes       uint64
+	Packets     uint64
+	Protocol    string // "tcp" | "udp"
 }
 
 // SSIDInfo holds wireless network information.

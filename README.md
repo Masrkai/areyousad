@@ -15,6 +15,29 @@ A high-performance Bandwidth Counter and Down Detector written in Go, featuring 
 - **Automated Rollups & Retention**: SQLite-backed storage using pure-Go `modernc.org/sqlite` with WAL mode, background aggregation (1-second raw samples rolling up to 1-minute and 1-hour intervals), and automatic retention cleanups (1h / 7d / 24h / 90d).
 - **Desktop Notifications**: Native desktop alerts via `notify-send` (Wayland/X11 friendly).
 - **Waybar Integration**: Real-time status JSON output at `/tmp/areyousad_status.json`.
+- **Fancy TUI (`areyousad-tui`)**: Interactive terminal UI built with Bubble Tea and Lipgloss featuring real-time target status, bandwidth sparklines, auto-detected interface selection, and a scrollable, searchable process list with adjustable refresh (1-5s) and pause capabilities.
+
+## TUI Usage (`areyousad-tui`)
+
+The TUI runs as a separate standalone binary reading from the monitoring database:
+
+```bash
+make build-tui
+./areyousad-tui -db monitor.db
+```
+
+### Keybindings
+
+- `Tab`: Switch focus between panels (Targets, Bandwidth, Processes)
+- `p`: Pause / resume live updates
+- `+` / `-`: Increase / decrease refresh rate (1s to 5s)
+- `i`: Open network interface selector (defaults to primary auto-detected)
+- `/`: Filter / search active process list
+- `q` / `Ctrl+C`: Quit TUI
+
+## Planned: Systemd Monthly Network Usage Service
+
+A future milestone is the introduction of `areyousad-user-usage.service` — a systemd user service that aggregates SQLite metrics to track monthly data usage per wireless network (SSID/BSSID) and ethernet interface, alerting users when approaching data caps.
 
 ## Build
 

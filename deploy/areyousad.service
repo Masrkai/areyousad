@@ -1,0 +1,26 @@
+[Unit]
+Description=areyousad - Bandwidth Counter & Down Detector (cgroup-v2)
+Documentation=https://github.com/Masrkai/areyousad
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/areyousad -config /etc/areyousad/config.toml -db /var/lib/areyousad/monitor.db
+Restart=always
+RestartSec=5
+
+# eBPF requires these capabilities
+AmbientCapabilities=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
+CapabilityBoundingSet=CAP_BPF CAP_PERFMON CAP_SYS_ADMIN CAP_DAC_READ_SEARCH
+
+# cgroup v2 access — must run in root cgroup to attach programs to system.slice
+NoNewPrivileges=false
+
+# Security hardening
+ProtectSystem=full
+ProtectHome=true
+PrivateTmp=true
+StateDirectory=areyousad
+
+[Install]
+WantedBy=multi-user.target

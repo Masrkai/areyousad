@@ -41,6 +41,10 @@ type storeIface interface {
 	AggregateAndCleanup(ctx context.Context) error
 	Close() error
 	WriteWaybarStatus(states map[string]models.State) error
+	GetLatestStates(ctx context.Context) (map[string]models.State, error)
+	GetBandwidthSamples(ctx context.Context, iface string, since time.Time) ([]models.BandwidthSample, error)
+	GetInterfaceMeta(ctx context.Context) ([]models.InterfaceInfo, error)
+	GetTopProcesses(ctx context.Context, since time.Time) ([]models.ProcessBandwidth, error)
 }
 
 func TestScheduler_StartStop_Concurrent(t *testing.T) {
@@ -209,4 +213,20 @@ func (r *recordingStore) WriteWaybarStatus(states map[string]models.State) error
 	defer r.mu.Unlock()
 	r.waybarWritten = true
 	return nil
+}
+
+func (r *recordingStore) GetLatestStates(ctx context.Context) (map[string]models.State, error) {
+	return nil, nil
+}
+
+func (r *recordingStore) GetBandwidthSamples(ctx context.Context, iface string, since time.Time) ([]models.BandwidthSample, error) {
+	return nil, nil
+}
+
+func (r *recordingStore) GetInterfaceMeta(ctx context.Context) ([]models.InterfaceInfo, error) {
+	return nil, nil
+}
+
+func (r *recordingStore) GetTopProcesses(ctx context.Context, since time.Time) ([]models.ProcessBandwidth, error) {
+	return nil, nil
 }

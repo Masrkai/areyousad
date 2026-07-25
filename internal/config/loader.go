@@ -60,6 +60,14 @@ func (l *Loader) applyDefaults(cfg *Config) {
 		cfg.Anchor.Timeout = 2
 	}
 
+	// Bandwidth defaults
+	if cfg.Bandwidth.CgroupRoot == "" {
+		cfg.Bandwidth.CgroupRoot = "/sys/fs/cgroup"
+	}
+	if cfg.Bandwidth.SampleInterval == 0 {
+		cfg.Bandwidth.SampleInterval = 1
+	}
+
 	for i := range cfg.Targets {
 		t := &cfg.Targets[i]
 		if t.Interval == 0 {

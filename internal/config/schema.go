@@ -22,10 +22,18 @@ type AlertConfig struct {
 	Cooldown int    `toml:"cooldown"`
 }
 
+// BandwidthConfig defines cgroup bandwidth monitoring settings.
+type BandwidthConfig struct {
+	SystemdAutoDiscover bool   `toml:"systemd_auto_discover"`
+	CgroupRoot          string `toml:"cgroup_root"`
+	SampleInterval      int    `toml:"sample_interval"`
+}
+
 // Config is the top-level configuration structure.
 type Config struct {
-	Global  GlobalSettings  `toml:"global"`
-	Anchor  AnchorConfig    `toml:"anchor"`
-	Targets []models.Target `toml:"targets"`
-	Alerts  []AlertConfig   `toml:"alerts"`
+	Global    GlobalSettings  `toml:"global"`
+	Anchor    AnchorConfig    `toml:"anchor"`
+	Bandwidth BandwidthConfig `toml:"bandwidth"`
+	Targets   []models.Target `toml:"targets"`
+	Alerts    []AlertConfig   `toml:"alerts"`
 }

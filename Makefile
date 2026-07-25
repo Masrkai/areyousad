@@ -1,16 +1,23 @@
 BINARY=areyousad
+TUI_BINARY=areyousad-tui
 GO=go
 LDFLAGS=-s -w
 
-.PHONY: all build run clean tidy fmt vet test
+.PHONY: all build build-tui run run-tui clean tidy fmt vet test
 
-all: build
+all: build build-tui
 
 build:
 	$(GO) build -ldflags "$(LDFLAGS)" -o $(BINARY) ./cmd/areyousad
 
+build-tui:
+	$(GO) build -ldflags "$(LDFLAGS)" -o $(TUI_BINARY) ./cmd/areyousad-tui
+
 run: build
 	./$(BINARY) -config config.toml
+
+run-tui: build-tui
+	./$(TUI_BINARY) -db monitor.db
 
 tidy:
 	$(GO) mod tidy
@@ -25,4 +32,4 @@ test:
 	$(GO) test ./...
 
 clean:
-	rm -f $(BINARY) areyousad.db cover.out
+	rm -f $(BINARY) $(TUI_BINARY) areyousad.db monitor.db cover.out

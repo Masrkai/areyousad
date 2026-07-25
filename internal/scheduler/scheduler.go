@@ -10,13 +10,13 @@ import (
 	"github.com/Masrkai/areyousad/internal/alerts"
 	"github.com/Masrkai/areyousad/internal/anchor"
 	"github.com/Masrkai/areyousad/internal/bandwidth"
+	"github.com/Masrkai/areyousad/internal/config"
 	"github.com/Masrkai/areyousad/internal/prober"
 	"github.com/Masrkai/areyousad/internal/state"
 	"github.com/Masrkai/areyousad/internal/storage"
 	"github.com/Masrkai/areyousad/pkg/models"
 )
 
-// Scheduler orchestrates the monitoring lifecycle.
 type Scheduler struct {
 	logger   *slog.Logger
 	prober   prober.Prober
@@ -27,9 +27,8 @@ type Scheduler struct {
 	targets  []models.Target
 	interval time.Duration
 
-	// Bandwidth monitor
 	bwManager    *bandwidth.Manager
-	bwInterfaces []string
+	bwConfig     config.BandwidthConfig
 
 	wg      sync.WaitGroup
 	cancel  context.CancelFunc
@@ -37,7 +36,6 @@ type Scheduler struct {
 	running bool
 }
 
-// NewScheduler creates a new monitoring scheduler.
 func NewScheduler(
 	logger *slog.Logger,
 	prober prober.Prober,
@@ -63,12 +61,10 @@ func NewScheduler(
 	}
 }
 
-// SetBandwidthConfig configures bandwidth monitoring.
-func (s *Scheduler) SetBandwidthConfig(interfaces []string) {
-	s.bwInterfaces = interfaces
+func (s *Scheduler) SetBandwidthConfig(cfg config.BandwidthConfig) {
+	s.bwConfig = cfg
 }
 
-// Start begins the monitoring loop.
 func (s *Scheduler) Start() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -84,21 +80,21 @@ func (s *Scheduler) Start() {
 
 	s.logger.Info("scheduler started", "targets", len(s.targets), "interval", s.interval)
 
-	// Start bandwidth monitor
-	bwMgr, err := bandwidth.NewManager(s.logger)
-	if err != nil {
-		s.logger.Error("failed to create bandwidth manager", "error", err)
-	} else {
-		s.bwManager = bwMgr
-		bwMgr.SetSampleHandler(s.handleBandwidthSample)
-		bwMgr.SetProcessHandler(s.handleProcessBandwidth)
-
-		if err := bwMgr.Start(s.bwInterfaces); err != nil {
-			s.logger.Error("failed to start bandwidth monitor", "error", err)
-			bwMgr.Stop()
-			s.bwManager = nil
+	if s.bwConfig.SystemdAutoDiscover {
+		bwMgr, err := bandwidth.NewManager(s.logger)
+		if err != nil {
+			s.logger.Error("failed to create bandwidth manager", "error", err)
 		} else {
-			s.logger.Info("bandwidth monitor started", "interfaces", s.bwInterfaces)
+			s.bwManager = bwMgr
+			bwMgr.SetSampleHandler(s.handleServiceBandwidth)
+
+			if err := bwMgr.Start(); err != nil {
+				s.logger.Error("failed to start bandwidth monitor", "error", err)
+				bwMgr.Stop()
+				s.bwManager = nil
+			} else {
+				s.logger.Info("bandwidth monitor started with cgroup auto-discovery")
+			}
 		}
 	}
 
@@ -114,7 +110,6 @@ func (s *Scheduler) Start() {
 	}
 }
 
-// Stop gracefully shuts down the scheduler.
 func (s *Scheduler) Stop() {
 	s.mu.Lock()
 	if !s.running {
@@ -127,13 +122,11 @@ func (s *Scheduler) Stop() {
 
 	s.wg.Wait()
 
-	// Stop bandwidth monitor
 	if s.bwManager != nil {
 		s.bwManager.Stop()
 		s.bwManager = nil
 	}
 
-	// Final flush with a fresh context, not the canceled one
 	flushCtx, flushCancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer flushCancel()
 	if err := s.store.Flush(flushCtx); err != nil {
@@ -161,7 +154,6 @@ func (s *Scheduler) targetLoop(ctx context.Context, target models.Target) {
 	}
 }
 
-// CheckTarget executes a single monitoring cycle for the given target.
 func (s *Scheduler) CheckTarget(ctx context.Context, target models.Target) {
 	s.checkTarget(ctx, target)
 }
@@ -240,32 +232,16 @@ func (s *Scheduler) aggregationLoop(ctx context.Context) {
 	}
 }
 
-// handleBandwidthSample stores bandwidth samples from the eBPF monitor.
-func (s *Scheduler) handleBandwidthSample(sample models.BandwidthSample) {
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := s.store.InsertBandwidthSample(ctx, sample); err != nil {
-		s.logger.Error("failed to insert bandwidth sample", "error", err)
-	}
-}
-
-// handleProcessBandwidth stores process bandwidth records from the eBPF monitor.
-func (s *Scheduler) handleProcessBandwidth(evt models.ProcessEvent) {
-	// Convert ProcessEvent to ProcessBandwidth model
-	dir := models.DirectionRx
-	if evt.Type == 0 { // connect
-		dir = models.DirectionTx // Outbound connection
-	}
-
+func (s *Scheduler) handleServiceBandwidth(sample bandwidth.ServiceSample) {
 	pb := models.ProcessBandwidth{
-		Timestamp: evt.Timestamp,
-		PID:       int(evt.PID),
-		Comm:      evt.Comm,
-		Interface: s.getInterfaceName(evt.IfIndex),
-		IfIndex:   evt.IfIndex,
-		Direction: dir,
-		Bytes:     0, // We don't have per-process byte counts from fentry
-		Protocol:  "tcp",
+		Timestamp:   sample.Timestamp,
+		ServiceName: sample.ServiceName,
+		CgroupPath:  sample.CgroupPath,
+		CgroupID:    sample.CgroupID,
+		Direction:   sample.Direction,
+		Bytes:       sample.Bytes,
+		Packets:     sample.Packets,
+		Protocol:    "tcp",
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -273,18 +249,6 @@ func (s *Scheduler) handleProcessBandwidth(evt models.ProcessEvent) {
 	if err := s.store.InsertProcessBandwidth(ctx, pb); err != nil {
 		s.logger.Error("failed to insert process bandwidth", "error", err)
 	}
-}
-
-// getInterfaceName returns the interface name for an ifindex from the bandwidth manager.
-func (s *Scheduler) getInterfaceName(ifindex int) string {
-	if s.bwManager == nil {
-		return ""
-	}
-	ifaces := s.bwManager.GetInterfaces()
-	if info, ok := ifaces[ifindex]; ok {
-		return info.Name
-	}
-	return ""
 }
 
 func (s *Scheduler) updateWaybarStatus() {
