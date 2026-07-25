@@ -38,25 +38,25 @@ Manages real-time state without requiring a database for transient data.
   * **DOWN to UP:** Requires 2 consecutive successes.
   * *Benefit:* Prevents "alert flapping" without complex algorithms.
 
-#### 5. Storage (Persistence Layer)
+#### 5. Bandwidth Monitor (Network & Process Telemetry)
+* **Mechanism:** eBPF TCX ingress hooks for interface bytes/packets and `fentry` for `tcp_connect`/`tcp_close` process socket attribution.
+* **Implementation:** `cilium/ebpf` ring buffers feeding asynchronous event processors.
 
+#### 6. Storage (Persistence & Aggregation Layer)
 Stores configurations and historical logs efficiently.
+* **Implementation:** **Pure-Go SQLite (`modernc.org/sqlite`)**. Zero-setup local SQLite file with WAL mode enabled. Background aggregation workers perform 1-second raw to 1-minute and 1-hour rollups, alongside automated retention cleanups (1h / 7d / 24h / 90d).
 
-* **Primary Implementation:** **Turso**. A single-file, zero-setup SQLite-compatible database requiring minimal RAM, optimized for local monitors writing a few rows per minute.
-* **Alternative:** An in-memory Ring Buffer (circular array) retaining the last 1,000 checks, dumped to a flat JSON/CSV file upon graceful exit.
-
-#### 6. Alerting (Notification Layer)
-
-* **Mechanism:** Fire-and-forget asynchronous webhooks. When the state machine flips a target to DOWN, it triggers an HTTP POST to configured endpoints (Discord, Slack, Telegram, Email API).
-* **Implementation:** Webhooks are fired asynchronously to ensure a slow external API does not block the internal monitoring loop.
+#### 7. Alerting (Notification Layer)
+* **Mechanism:** Fire-and-forget asynchronous webhooks and native desktop notifications via `notify-send`. Waybar status JSON written to `/tmp/areyousad_status.json`.
 
 ### Recommended Technology Stack
 
 To achieve the smallest footprint and highest performance:
 
-* **Language:** **Go** or **Rust**. Both compile to static, single binaries with no runtime dependencies. A compiled binary will idle at 5MB–15MB RAM and ~0.1% CPU. *(Note: Python with `asyncio` is viable for rapid development but incurs a 50MB+ baseline RAM overhead).*
-* **Database:** **Turso** (via standard library or lightweight wrapper) for zero-configuration local persistence.
-* **Configuration:** **TOML** or **YAML** for human-readable, easily parsed settings.
+* **Language:** **Go**. Compiles to a static, single binary with zero runtime dependencies.
+* **Database:** **Pure-Go SQLite** (`modernc.org/sqlite`) for zero-configuration local persistence without CGO.
+* **Telemetry:** **eBPF** (TCX and fentry) for kernel-level network and process stats.
+* **Configuration:** **TOML** for human-readable, easily parsed settings.
 
 ### Execution Flow Summary
 

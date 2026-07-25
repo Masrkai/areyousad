@@ -4,41 +4,33 @@
 
 # areyousad
 
-A lightweight, single-node uptime monitor written in Go. Designed to run on
-anything from a Raspberry Pi to a high-end server, idling at <20MB RAM.
+A high-performance Bandwidth Counter and Down Detector written in Go, featuring eBPF-powered network interface and process socket monitoring, multi-target anchoring, and SQLite persistence.
 
 ## Features
 
-- HTTP / HTTPS / TCP probing with auto-detection of IP vs domain
-- In-memory state machine with hysteresis (3 fails → DOWN, 2 successes → UP)
-- Diverse anchor targets ("any-success" model) to suppress false positives
-  during local network outages
-- Alerting via Discord/Slack webhooks, Telegram, and SMTP email
-- Native desktop notifications via `notify-send` (Wayland-friendly)
-- Waybar status JSON output at `/tmp/downdetector_status.json`
-- Turso / libSQL local persistence with in-memory ring-buffer fallback
-- Per-target overrides for interval, timeout, headers, body_match, etc.
-- TOML config with environment variable overrides
+- **Bandwidth Monitoring**: eBPF TCX (Traffic Control Express) hook for per-interface RX/TX bytes and packets, plus `fentry` tracing of `tcp_connect`/`tcp_close` for per-process attribution.
+- **Down Detector**: HTTP / HTTPS / TCP probing with auto-detection of IP vs domain.
+- **State Machine**: In-memory state machine with robust hysteresis (3 fails → DOWN, 2 successes → UP).
+- **Network Anchoring**: Multiple anchor targets (e.g. 1.1.1.1, 8.8.8.8) to suppress false positives during local network outages.
+- **Automated Rollups & Retention**: SQLite-backed storage using pure-Go `modernc.org/sqlite` with WAL mode, background aggregation (1-second raw samples rolling up to 1-minute and 1-hour intervals), and automatic retention cleanups (1h / 7d / 24h / 90d).
+- **Desktop Notifications**: Native desktop alerts via `notify-send` (Wayland/X11 friendly).
+- **Waybar Integration**: Real-time status JSON output at `/tmp/areyousad_status.json`.
 
 ## Build
 
-```bash
-# Requires libsql native library:
-#   - Debian/Ubuntu: apt install -y libsql0  (or build from source)
-#   - macOS: brew install libsql
-make tidy
-make build
-```
+Requires `clang` and kernel headers for eBPF compilation (`bpf2go`).
 
-If you do not have libsql installed, the binary will fall back to an
-in-memory ring buffer at startup.
+```bash
+make generate  # generates eBPF Go bindings
+make build     # builds ./areyousad
+```
 
 ## Run
 
+eBPF features require root privileges (`sudo` / `CAP_BPF`, `CAP_PERFMON`, `CAP_NET_ADMIN`).
+
 ```bash
-cp config.toml config.toml.local
-# edit config.toml.local with your targets & alerts
-./areyousad -config config.toml.local
+sudo ./areyousad -config config.toml -db monitor.db
 ```
 
 ## Waybar integration
@@ -47,7 +39,7 @@ Add to `~/.config/waybar/config`:
 
 ```jsonc
 "custom/areyousad": {
-    "exec": "cat /tmp/downdetector_status.json",
+    "exec": "cat /tmp/areyousad_status.json",
     "interval": 2,
     "format": "{text}",
     "tooltip": "{tooltip}",
@@ -58,31 +50,31 @@ Add to `~/.config/waybar/config`:
 Optional styling in `style.css`:
 
 ```css
-#custom-areyousad.warning {
+#custom-areyousad.down {
     color: #ff5555;
 }
-#custom-areyousad.good {
+#custom-areyousad.up {
     color: #50fa7b;
 }
 ```
 
 ## Configuration
 
-See `config.toml` for the full schema. The minimum required config is:
+See [`config.toml`](./config.toml) for the full schema and advanced settings (including anchor targets, bandwidth interfaces, and alert webhooks). The minimum required configuration:
 
 ```toml
 [[targets]]
-name   = "Google"
+name = "Google"
 target = "https://google.com"
 ```
 
-## Environment Variable Overrides
+## Testing
 
-| Variable | Effect |
-| --- | --- |
-| `DOWN_DETECTOR_DB_PATH`    | Override `storage.path`    |
-| `DOWN_DETECTOR_LOG_LEVEL`  | Override `global.log_level` |
-| `DOWN_DETECTOR_INTERVAL`   | Override `global.interval`  |
+```bash
+make tidy && make fmt && make vet && go test ./...
+# BDD tests:
+go test -v -run TestBDD ./internal/bdd/...
+```
 
 ## License
 
