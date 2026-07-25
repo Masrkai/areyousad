@@ -38,7 +38,7 @@ type ProcessEvent = models.ProcessEvent
 
 type Manager struct {
 	logger       *slog.Logger
-	cgroupObjs   bandwidthCgroupObjects
+	cgroupObjs   bandwidth_cgroupObjects
 	sampleReader *ringbuf.Reader
 
 	services      map[string]*ServiceInfo
@@ -125,7 +125,7 @@ func (m *Manager) Stop() error {
 }
 
 func (m *Manager) loadPrograms() error {
-	if err := loadBandwidthCgroupObjects(&m.cgroupObjs, nil); err != nil {
+	if err := loadBandwidth_cgroupObjects(&m.cgroupObjs, nil); err != nil {
 		return fmt.Errorf("load bandwidth cgroup objects: %w", err)
 	}
 	return nil

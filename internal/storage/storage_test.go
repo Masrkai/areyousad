@@ -66,12 +66,15 @@ func TestSQLiteStore_StateChange(t *testing.T) {
 func TestSQLiteStore_WriteWaybarStatus(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
+	statusPath := filepath.Join(tmpDir, "areyousad_status.json")
 
 	store, err := NewSQLiteStore(dbPath)
 	if err != nil {
 		t.Fatalf("create store: %v", err)
 	}
 	defer store.Close()
+
+	store.waybarPath = statusPath
 
 	states := map[string]models.State{
 		"svc1": models.StateUP,
@@ -83,7 +86,7 @@ func TestSQLiteStore_WriteWaybarStatus(t *testing.T) {
 		t.Fatalf("write waybar status: %v", err)
 	}
 
-	data, err := os.ReadFile("/tmp/areyousad_status.json")
+	data, err := os.ReadFile(statusPath)
 	if err != nil {
 		t.Fatalf("read waybar status: %v", err)
 	}

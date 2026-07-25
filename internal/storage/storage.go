@@ -68,6 +68,7 @@ type SQLiteStore struct {
 	insertBandwidthSQL     string
 	insertProcessBWSQL     string
 	upsertInterfaceMetaSQL string
+	waybarPath             string
 }
 
 // NewSQLiteStore opens a connection to a local SQLite database and initializes schema.
@@ -85,12 +86,17 @@ func NewSQLiteStore(dbPath string) (*SQLiteStore, error) {
 	if _, err := db.Exec("PRAGMA journal_mode=WAL"); err != nil {
 		return nil, fmt.Errorf("enable WAL mode: %w", err)
 	}
+	// Busy timeout so concurrent writers retry instead of returning SQLITE_BUSY
+	if _, err := db.Exec("PRAGMA busy_timeout = 5000"); err != nil {
+		return nil, fmt.Errorf("set busy timeout: %w", err)
+	}
 
 	store := &SQLiteStore{
 		db:         db,
 		buffer:     newRingBuffer[models.ProbeResult](100),
 		bwBuffer:   newRingBuffer[models.BandwidthSample](1000),
 		procBuffer: newRingBuffer[models.ProcessBandwidth](1000),
+		waybarPath: "/tmp/areyousad_status.json",
 	}
 
 	if err := store.initSchema(); err != nil {
@@ -280,6 +286,11 @@ func (s *SQLiteStore) flushProcessBandwidth(ctx context.Context) error {
 	return nil
 }
 
+// SetWaybarPath overrides the default waybar status file path.
+func (s *SQLiteStore) SetWaybarPath(path string) {
+	s.waybarPath = path
+}
+
 // WriteWaybarStatus writes a JSON file for Waybar integration.
 func (s *SQLiteStore) WriteWaybarStatus(states map[string]models.State) error {
 	upCount, downCount := 0, 0
@@ -297,7 +308,7 @@ func (s *SQLiteStore) WriteWaybarStatus(states map[string]models.State) error {
 	}
 
 	content := fmt.Sprintf(`{"text": "UP:%d DOWN:%d", "class": "%s"}`+"\n", upCount, downCount, className)
-	return writeFileAtomic("/tmp/areyousad_status.json", []byte(content))
+	return writeFile(s.waybarPath, []byte(content))
 }
 
 // AggregateAndCleanup performs minute/hour rollups and retention cleanups.

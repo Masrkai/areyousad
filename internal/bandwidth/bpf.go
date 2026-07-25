@@ -20,8 +20,4 @@ var ProcessBPFEB []byte
 //go:embed process_bpfel.o
 var ProcessBPFEL []byte
 
-//go:embed bandwidth_cgroup_bpfeb.o
-var BandwidthCgroupBPFEB []byte
 
-//go:embed bandwidth_cgroup_bpfel.o
-var BandwidthCgroupBPFEL []byte

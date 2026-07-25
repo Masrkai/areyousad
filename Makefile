@@ -3,7 +3,7 @@ TUI_BINARY=areyousad-tui
 GO=go
 LDFLAGS=-s -w
 
-.PHONY: all build build-tui run run-tui clean tidy fmt vet test
+.PHONY: all build build-tui run run-tui clean tidy fmt vet test generate
 
 all: build build-tui
 
@@ -30,6 +30,9 @@ vet:
 
 test:
 	$(GO) test ./...
+
+generate:
+	$(GO) generate ./internal/bandwidth/
 
 clean:
 	rm -f $(BINARY) $(TUI_BINARY) areyousad.db monitor.db cover.out

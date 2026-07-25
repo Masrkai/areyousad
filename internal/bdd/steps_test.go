@@ -462,16 +462,18 @@ func (w *World) theWaybarStatusIsWritten() error {
 	}
 	defer os.RemoveAll(tmpDir)
 	dbPath := filepath.Join(tmpDir, "test.db")
+	statusPath := filepath.Join(tmpDir, "waybar.json")
 	store, err := storage.NewSQLiteStore(dbPath)
 	if err != nil {
 		return err
 	}
 	defer store.Close()
+	store.SetWaybarPath(statusPath)
 	w.waybarErr = store.WriteWaybarStatus(w.waybarStates)
 	if w.waybarErr != nil {
 		return w.waybarErr
 	}
-	data, err := os.ReadFile("/tmp/areyousad_status.json")
+	data, err := os.ReadFile(statusPath)
 	if err != nil {
 		return err
 	}

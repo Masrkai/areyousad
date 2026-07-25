@@ -114,12 +114,15 @@ func TestSQLiteStore_Flush_ContextCanceled(t *testing.T) {
 func TestSQLiteStore_WriteWaybarStatus_Format(t *testing.T) {
 	tmpDir := t.TempDir()
 	dbPath := filepath.Join(tmpDir, "test.db")
+	statusPath := filepath.Join(tmpDir, "waybar.json")
 
 	store, err := NewSQLiteStore(dbPath)
 	if err != nil {
 		t.Fatalf("create store: %v", err)
 	}
 	defer store.Close()
+
+	store.waybarPath = statusPath
 
 	states := map[string]models.State{
 		"svc1": models.StateUP,
@@ -130,7 +133,7 @@ func TestSQLiteStore_WriteWaybarStatus_Format(t *testing.T) {
 		t.Fatalf("write waybar: %v", err)
 	}
 
-	data, err := os.ReadFile("/tmp/areyousad_status.json")
+	data, err := os.ReadFile(statusPath)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
@@ -175,10 +178,8 @@ func TestSQLiteStore_Close_FlushesBuffered(t *testing.T) {
 	}
 }
 
-func TestWriteFileAtomic_PermissionError(t *testing.T) {
-	// Try writing to a path under a non-existent directory with no permission
-	// Use /proc/should-not-write which is read-only
-	err := writeFileAtomic("/proc/cannot_write_here/test.json", []byte("{}"))
+func TestWriteFile_PermissionError(t *testing.T) {
+	err := writeFile("/proc/cannot_write_here/test.json", []byte("{}"))
 	if err == nil {
 		t.Error("expected error writing to /proc")
 	}
